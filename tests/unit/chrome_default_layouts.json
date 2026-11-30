@@ -1,0 +1,463 @@
+{
+  "header": {
+    "version": 1,
+    "slot": "header",
+    "rows": [
+      {
+        "id": "h-topbar",
+        "kind": "topbar",
+        "background": null,
+        "color": null,
+        "padding_y": null,
+        "zones": [
+          {
+            "id": "h-topbar-start",
+            "width": null,
+            "blocks": [
+              {
+                "id": "h-contact",
+                "type": "contact",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [
+                  "phone",
+                  "email"
+                ],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          },
+          {
+            "id": "h-topbar-end",
+            "width": null,
+            "blocks": [
+              {
+                "id": "h-university",
+                "type": "link",
+                "title_vi": "Trường Đại học Vinh",
+                "title_en": "Vinh University",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "https://vinhuni.edu.vn/",
+                "open_in_new_tab": true,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "university",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              },
+              {
+                "id": "h-webmail",
+                "type": "link",
+                "title_vi": "Thư điện tử",
+                "title_en": "Webmail",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "https://outlook.office.com/",
+                "open_in_new_tab": true,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": true
+              },
+              {
+                "id": "h-language",
+                "type": "language_switcher",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "h-brandbar",
+        "kind": "brandbar",
+        "background": null,
+        "color": null,
+        "padding_y": null,
+        "zones": [
+          {
+            "id": "h-brandbar-start",
+            "width": null,
+            "blocks": [
+              {
+                "id": "h-brand",
+                "type": "brand",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          },
+          {
+            "id": "h-brandbar-end",
+            "width": null,
+            "blocks": [
+              {
+                "id": "h-search",
+                "type": "search",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "h-navbar",
+        "kind": "navbar",
+        "background": null,
+        "color": null,
+        "padding_y": null,
+        "zones": [
+          {
+            "id": "h-navbar-main",
+            "width": null,
+            "blocks": [
+              {
+                "id": "h-navigation",
+                "type": "navigation",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "version": 1,
+    "slot": "footer",
+    "rows": [
+      {
+        "id": "f-main",
+        "kind": "columns",
+        "background": null,
+        "color": null,
+        "padding_y": null,
+        "zones": [
+          {
+            "id": "f-col-contact",
+            "width": null,
+            "blocks": [
+              {
+                "id": "f-contact",
+                "type": "contact",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [
+                  "address",
+                  "phone",
+                  "email",
+                  "website",
+                  "facebook"
+                ],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          },
+          {
+            "id": "f-col-org",
+            "width": null,
+            "blocks": [
+              {
+                "id": "f-faculties",
+                "type": "links",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "faculties",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          },
+          {
+            "id": "f-col-links",
+            "width": null,
+            "blocks": [
+              {
+                "id": "f-useful",
+                "type": "links",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "useful_links",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "f-bottom",
+        "kind": "bottom",
+        "background": null,
+        "color": null,
+        "padding_y": null,
+        "zones": [
+          {
+            "id": "f-bottom-zone",
+            "width": null,
+            "blocks": [
+              {
+                "id": "f-copyright",
+                "type": "copyright",
+                "title_vi": "",
+                "title_en": "",
+                "show_title": true,
+                "text_vi": "",
+                "text_en": "",
+                "href": "",
+                "open_in_new_tab": false,
+                "image_object_key": null,
+                "image_alt_vi": "",
+                "image_alt_en": "",
+                "icon": "none",
+                "source": "custom",
+                "menu_index": 0,
+                "item_limit": 8,
+                "links": [],
+                "contact_items": [],
+                "show_home": true,
+                "show_contact_link": true,
+                "align": null,
+                "color": null,
+                "background": null,
+                "font_size": null,
+                "spacing": null,
+                "width": null,
+                "hidden_desktop": false,
+                "hidden_tablet": false,
+                "hidden_mobile": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
