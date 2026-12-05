@@ -10,13 +10,36 @@ from app.modules.article.schemas.common import (
     ArticleTagListResponse,
     ArticleAuthorListResponse
 )
+from app.shared.security.html_sanitizer import sanitize_cms_html
+
+MAX_ARTICLE_HTML_LENGTH = 500_000
+
+
+def _clean_empty_dict_strings(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    return {k: (None if v == "" else v) for k, v in data.items()}
+
+
+def _extract_raw_object_key(value: Optional[str]) -> Optional[str]:
+    if not value or not isinstance(value, str):
+        return value
+    from app.core.config import settings
+
+    base_prefix = f"/{settings.MINIO_BUCKET}/"
+    if base_prefix in value:
+        return value.split(base_prefix, 1)[1]
+    prefix_host = f"{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/"
+    if prefix_host in value:
+        return value.split(prefix_host, 1)[1]
+    return value
 
 
 class TranslationItemResponse(BaseModel):
     title: str
-    slug: str
+    slug: Optional[str] = None
     excerpt: Optional[str] = None
-    content: str
+    content: Optional[str] = ""
     seo_title: Optional[str] = None
     seo_description: Optional[str] = None
     canonical_url: Optional[str] = None
@@ -27,8 +50,27 @@ class TranslationItemResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    @field_validator("content", mode="before")
+    @classmethod
+    def sanitize_content(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        return sanitize_cms_html(str(value), max_length=MAX_ARTICLE_HTML_LENGTH)
 
-class ArticleCreateRequest(BaseModel):
+
+class _ArticleWriteBase(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def clean_empty_strings(cls, data: Any) -> Any:
+        return _clean_empty_dict_strings(data)
+
+    @field_validator("thumbnail_object_key", "cover_object_key", mode="before", check_fields=False)
+    @classmethod
+    def extract_raw_key(cls, value: Optional[str]) -> Optional[str]:
+        return _extract_raw_object_key(value)
+
+
+class ArticleCreateRequest(_ArticleWriteBase):
     category_id: Optional[uuid.UUID] = Field(default=None)
     department_id: Optional[uuid.UUID] = Field(default=None)
     program_id: Optional[uuid.UUID] = Field(default=None)
@@ -45,37 +87,8 @@ class ArticleCreateRequest(BaseModel):
     tags: Optional[list[Any]] = None
     translations: dict[str, Optional[TranslationItemResponse]] = Field(...)
 
-    @model_validator(mode="before")
-    @classmethod
-    def clean_empty_strings(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            cleaned = {}
-            for k, v in data.items():
-                if v == "":
-                    cleaned[k] = None
-                else:
-                    cleaned[k] = v
-            return cleaned
-        return data
 
-    @field_validator("thumbnail_object_key", "cover_object_key", mode="before")
-    @classmethod
-    def extract_raw_key(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
-            return v
-        if not isinstance(v, str):
-            return v
-        from app.core.config import settings
-        base_prefix = f"/{settings.MINIO_BUCKET}/"
-        if base_prefix in v:
-            return v.split(base_prefix, 1)[1]
-        prefix_host = f"{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/"
-        if prefix_host in v:
-            return v.split(prefix_host, 1)[1]
-        return v
-
-
-class ArticleUpdateRequest(BaseModel):
+class ArticleUpdateRequest(_ArticleWriteBase):
     category_id: Optional[uuid.UUID] = None
     department_id: Optional[uuid.UUID] = None
     program_id: Optional[uuid.UUID] = None
@@ -91,35 +104,6 @@ class ArticleUpdateRequest(BaseModel):
     category: Optional[Any] = None
     tags: Optional[list[Any]] = None
     translations: Optional[dict[str, Optional[TranslationItemResponse]]] = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def clean_empty_strings(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            cleaned = {}
-            for k, v in data.items():
-                if v == "":
-                    cleaned[k] = None
-                else:
-                    cleaned[k] = v
-            return cleaned
-        return data
-
-    @field_validator("thumbnail_object_key", "cover_object_key", mode="before")
-    @classmethod
-    def extract_raw_key(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
-            return v
-        if not isinstance(v, str):
-            return v
-        from app.core.config import settings
-        base_prefix = f"/{settings.MINIO_BUCKET}/"
-        if base_prefix in v:
-            return v.split(base_prefix, 1)[1]
-        prefix_host = f"{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/"
-        if prefix_host in v:
-            return v.split(prefix_host, 1)[1]
-        return v
 
 
 class AdminArticleResponse(BaseModel):

@@ -36,7 +36,7 @@ from app.modules.auth.schemas import (
 from app.modules.auth.service import AuthService, hash_token
 from app.shared.client_ip import get_client_ip
 from app.shared.rate_limiter import check_rate_limit, clear_memory_rate_limit
-from app.shared.redis import get_redis
+from app.shared.redis import get_redis, is_redis_temporarily_unavailable
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 users_router = APIRouter(prefix="/users", tags=["Users"])
@@ -118,10 +118,11 @@ async def login(
 
     # Reset rate limit counter on successful login
     clear_memory_rate_limit(rate_key)
-    try:
-        await redis_client.delete(rate_key)
-    except Exception:
-        pass
+    if not is_redis_temporarily_unavailable():
+        try:
+            await redis_client.delete(rate_key)
+        except Exception:
+            pass
 
     # Audit log: successful login (extract user_id from JWT)
     jwt_payload = decode_access_token(token_data.access_token)

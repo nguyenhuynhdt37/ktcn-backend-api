@@ -205,33 +205,43 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         now_ms = int(time.time() * 1000)
         allowed = True
         redis_client = None
-        try:
-            # Create redis client using global pool
-            redis_client = aioredis.Redis(connection_pool=redis.redis_pool)
-
-            script = self.lua_script or redis_client.register_script(
-                SLIDING_WINDOW_SCRIPT
-            )
-
-            # Execute Script
-            allowed = bool(
-                await script(
-                    keys=[identifier_key],
-                    args=[now_ms, window_ms, limit],
-                )
-            )
-        except Exception as e:
-            logger.warning(
-                f"Redis rate limiting failed for {identifier_key} on {path}: {e}. "
-                "Using in-memory rate limit fallback."
-            )
+        if redis.is_redis_temporarily_unavailable():
             allowed = self._check_memory_limit(
                 identifier_key, now_ms, window_ms, limit
             )
-        finally:
-            if redis_client is not None:
-                close_fn = getattr(redis_client, "aclose", None) or redis_client.close
-                await close_fn()
+        else:
+            try:
+                # Create redis client using global pool
+                redis_client = aioredis.Redis(connection_pool=redis.redis_pool)
+
+                script = self.lua_script or redis_client.register_script(
+                    SLIDING_WINDOW_SCRIPT
+                )
+
+                # Execute Script
+                allowed = bool(
+                    await script(
+                        keys=[identifier_key],
+                        args=[now_ms, window_ms, limit],
+                    )
+                )
+                redis.mark_redis_available()
+            except Exception as e:
+                redis.mark_redis_unavailable()
+                logger.warning(
+                    f"Redis rate limiting failed for {identifier_key} on {path}: {e}. "
+                    "Using in-memory rate limit fallback."
+                )
+                allowed = self._check_memory_limit(
+                    identifier_key, now_ms, window_ms, limit
+                )
+            finally:
+                if redis_client is not None:
+                    close_fn = (
+                        getattr(redis_client, "aclose", None)
+                        or redis_client.close
+                    )
+                    await close_fn()
 
         if not allowed:
             logger.warning(

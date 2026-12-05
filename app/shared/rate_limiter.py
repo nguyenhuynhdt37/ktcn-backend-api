@@ -4,6 +4,12 @@ from collections import deque
 import redis.asyncio as aioredis
 from loguru import logger
 
+from app.shared.redis import (
+    is_redis_temporarily_unavailable,
+    mark_redis_available,
+    mark_redis_unavailable,
+)
+
 _FALLBACK_MAX_KEYS = 10000
 _fallback_windows: dict[str, deque[float]] = {}
 
@@ -53,6 +59,9 @@ async def check_rate_limit(
         - remaining: Number of attempts left in the current window.
         - retry_after: Seconds until the window resets (0 if allowed).
     """
+    if is_redis_temporarily_unavailable():
+        return _check_memory_rate_limit(key, max_attempts, window_seconds)
+
     try:
         current = await redis_client.incr(key)
         if current == 1:
@@ -62,11 +71,13 @@ async def check_rate_limit(
         if ttl < 0:
             ttl = window_seconds
 
+        mark_redis_available()
         remaining = max(0, max_attempts - current)
         allowed = current <= max_attempts
 
         return allowed, remaining, 0 if allowed else ttl
     except Exception as e:
+        mark_redis_unavailable()
         logger.warning(
             f"Rate limiter Redis error for {key}: {e}. "
             "Falling back to in-memory rate limiter."

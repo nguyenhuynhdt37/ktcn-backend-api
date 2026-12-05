@@ -62,7 +62,10 @@ class VisitorCounterMiddleware(BaseHTTPMiddleware):
                 client_ip = get_client_ip(request)
 
                 # 3. Ghi nhận lượt xem và trạng thái online
-                if redis_shared.redis_pool:
+                if (
+                    redis_shared.redis_pool
+                    and not redis_shared.is_redis_temporarily_unavailable()
+                ):
                     redis_client = aioredis.Redis(
                         connection_pool=redis_shared.redis_pool
                     )
@@ -81,9 +84,13 @@ class VisitorCounterMiddleware(BaseHTTPMiddleware):
                                     redis_client=redis_client,
                                     db=db,
                                 )
+                        redis_shared.mark_redis_available()
                     except Exception:
+                        redis_shared.mark_redis_unavailable()
                         from loguru import logger
-                        logger.exception("Error in visitor counter middleware")
+                        logger.warning(
+                            "Visitor counter skipped because Redis is unavailable"
+                        )
                     finally:
                         await redis_client.close()
 
