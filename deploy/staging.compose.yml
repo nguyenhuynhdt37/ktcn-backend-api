@@ -47,6 +47,9 @@ services:
       API_URL: http://backend:8000
       NEXT_PUBLIC_API_URL: https://test-api-ktcn.itup.io.vn
       NEXT_PUBLIC_SITE_URL: https://test-ktcn.itup.io.vn
+      # Runtime flags (read by the Next.js server, not baked into the image).
+      FRONTEND_THEME: cet-v2
+      BUILDER_PREVIEW_ADMIN_ORIGINS: https://test-admin-ktcn.itup.io.vn
       HOSTNAME: 0.0.0.0
     ports: ['13002:3000']
     mem_limit: 384m
