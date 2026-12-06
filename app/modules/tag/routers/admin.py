@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.audit.service import log_action
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import get_current_user, require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.tag.schemas import (
     AdminTagResponse,
@@ -109,7 +109,7 @@ async def update_tag(
     request: Request,
     tag_id: uuid.UUID,
     payload: TagUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminTagResponse:
     tag = await tag_service.update_tag(db, tag_id, payload)
@@ -131,7 +131,7 @@ async def update_tag(
 async def delete_tag(
     request: Request,
     tag_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     tag = await tag_service.get_tag_by_id(db, tag_id)
@@ -154,7 +154,7 @@ async def toggle_tag_status(
     request: Request,
     tag_id: uuid.UUID,
     payload: TagStatusUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminTagResponse:
     tag = await tag_service.toggle_tag_status(db, tag_id, payload.is_active)

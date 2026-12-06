@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.audit.service import log_action
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import get_current_user, require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.position.schemas import (
     PositionCreate,
@@ -56,7 +56,7 @@ async def list_positions_admin(
 async def create_position_admin(
     request: Request,
     payload: PositionCreate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminPositionResponse:
     """
@@ -73,7 +73,7 @@ async def create_position_admin(
 
 @admin_router.get("/stats", response_model=PositionStatsResponse)
 async def get_position_stats(
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> PositionStatsResponse:
     """
@@ -86,7 +86,7 @@ async def get_position_stats(
 @admin_router.get("/staffs-to-delete", response_model=list[dict])
 async def get_staffs_to_delete(
     position_ids: str = Query(..., description="Danh sách ID chức vụ cách nhau bởi dấu phẩy"),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -156,7 +156,7 @@ async def update_position_admin(
     request: Request,
     position_id: uuid.UUID,
     payload: PositionUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminPositionResponse:
     """
@@ -175,7 +175,7 @@ async def update_position_admin(
 async def delete_position_admin(
     request: Request,
     position_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """

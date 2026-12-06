@@ -491,6 +491,8 @@ class ArticleSEOService:
             article = res.scalar_one_or_none()
 
             if article:
+                from app.modules.article.service import article_service
+                article_service._ensure_owner_or_admin(article, current_user)
                 lang_stmt = select(Language.id).where(Language.code == payload.lang)
                 lang_res = await db.execute(lang_stmt)
                 lang_id = lang_res.scalar_one_or_none()
@@ -503,6 +505,10 @@ class ArticleSEOService:
                     trans_res = await db.execute(trans_stmt)
                     translation = trans_res.scalar_one_or_none()
         except Exception as e:
+            from app.core.exceptions import ForbiddenException
+
+            if isinstance(e, ForbiddenException):
+                raise
             logger.warning(f"DB lookup failed for article {article_id}: {e}. Proceeding with payload only.")
 
         if article and article.is_draft:

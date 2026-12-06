@@ -20,6 +20,7 @@ class DepartmentGallery(BaseModel):
     cover_object_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
 
     department: Mapped["Department"] = relationship("Department", back_populates="galleries")

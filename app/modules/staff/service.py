@@ -159,6 +159,7 @@ class StaffService:
         db: AsyncSession,
         search: Optional[str] = None,
         department_id: Optional[uuid.UUID] = None,
+        allowed_department_ids: Optional[set[uuid.UUID]] = None,
         position_id: Optional[uuid.UUID] = None,
         academic_title_id: Optional[uuid.UUID] = None,
         degree_id: Optional[uuid.UUID] = None,
@@ -182,6 +183,11 @@ class StaffService:
                 selectinload(Staff.degree).selectinload(Degree.translations)
             )
         )
+
+        if allowed_department_ids is not None:
+            if not allowed_department_ids:
+                return [], 0
+            stmt = stmt.where(Staff.department_id.in_(allowed_department_ids))
 
         if is_active is not None:
             stmt = stmt.where(Staff.is_active == is_active)
@@ -542,15 +548,33 @@ class StaffService:
         staff.deleted_at = datetime.now(UTC)
         await db.flush()
 
-    async def get_stats(self, db: AsyncSession) -> dict:
+    async def get_stats(
+        self,
+        db: AsyncSession,
+        allowed_department_ids: Optional[set[uuid.UUID]] = None,
+    ) -> dict:
         from app.modules.department.models import Department
         from app.modules.position.models import Position
         from app.modules.staff.models import Staff
         from sqlalchemy import func
 
+        dept_cond = [Department.deleted_at.is_(None)]
+        staff_cond = [Staff.deleted_at.is_(None)]
+        if allowed_department_ids is not None:
+            if not allowed_department_ids:
+                pos_total = (await db.execute(select(func.count(Position.id)).where(Position.deleted_at.is_(None)))).scalar() or 0
+                pos_active = (await db.execute(select(func.count(Position.id)).where(Position.deleted_at.is_(None), Position.is_active == True))).scalar() or 0
+                return {
+                    "departments": {"total": 0, "active": 0, "inactive": 0},
+                    "positions": {"total": pos_total, "active": pos_active, "inactive": pos_total - pos_active},
+                    "staffs": {"total": 0, "active": 0, "inactive": 0},
+                }
+            dept_cond.append(Department.id.in_(allowed_department_ids))
+            staff_cond.append(Staff.department_id.in_(allowed_department_ids))
+
         # 1. Department stats
-        dept_total = (await db.execute(select(func.count(Department.id)).where(Department.deleted_at.is_(None)))).scalar() or 0
-        dept_active = (await db.execute(select(func.count(Department.id)).where(Department.deleted_at.is_(None), Department.is_active == True))).scalar() or 0
+        dept_total = (await db.execute(select(func.count(Department.id)).where(*dept_cond))).scalar() or 0
+        dept_active = (await db.execute(select(func.count(Department.id)).where(*dept_cond, Department.is_active == True))).scalar() or 0
         dept_inactive = dept_total - dept_active
 
         # 2. Position stats
@@ -559,8 +583,8 @@ class StaffService:
         pos_inactive = pos_total - pos_active
 
         # 3. Staff stats
-        staff_total = (await db.execute(select(func.count(Staff.id)).where(Staff.deleted_at.is_(None)))).scalar() or 0
-        staff_active = (await db.execute(select(func.count(Staff.id)).where(Staff.deleted_at.is_(None), Staff.is_active == True))).scalar() or 0
+        staff_total = (await db.execute(select(func.count(Staff.id)).where(*staff_cond))).scalar() or 0
+        staff_active = (await db.execute(select(func.count(Staff.id)).where(*staff_cond, Staff.is_active == True))).scalar() or 0
         staff_inactive = staff_total - staff_active
 
         return {

@@ -32,7 +32,13 @@ class SettingService:
         merged = {**defaults}
         for field_name, val in setting.value.items():
             if field_name in merged and val is not None:
-                merged[field_name] = val
+                if field_name == "special_effect" and isinstance(val, dict):
+                    merged["special_effect"] = {
+                        **defaults["special_effect"],
+                        **{k: v for k, v in val.items() if k in defaults["special_effect"]},
+                    }
+                else:
+                    merged[field_name] = val
 
         payload = SiteSettingsPayload.model_validate(merged)
         return self._to_response(payload)
@@ -42,22 +48,39 @@ class SettingService:
     ) -> SiteSettingsResponse:
         stmt = select(Setting).where(Setting.key == SITE_APPEARANCE_KEY)
         setting = (await db.execute(stmt)).scalar_one_or_none()
-        data_dict = payload.model_dump()
+        data_dict = payload.model_dump(mode="json")
+
+        if setting and isinstance(setting.value, dict):
+            for preserved_field in (
+                "footer_builder",
+                "theme_preset",
+                "custom_theme_color",
+                "special_effect",
+            ):
+                if (
+                    preserved_field not in payload.model_fields_set
+                    and preserved_field in setting.value
+                    and setting.value[preserved_field] is not None
+                ):
+                    data_dict[preserved_field] = setting.value[preserved_field]
+
+        final_payload = SiteSettingsPayload.model_validate(data_dict)
+        final_dict = final_payload.model_dump(mode="json")
 
         if setting:
-            setting.value = data_dict
+            setting.value = final_dict
             setting.group_name = SITE_APPEARANCE_GROUP
         else:
             setting = Setting(
                 key=SITE_APPEARANCE_KEY,
-                value=data_dict,
+                value=final_dict,
                 group_name=SITE_APPEARANCE_GROUP,
-                description="Cấu hình giao diện website (Logo, Footer, thông tin liên hệ)",
+                description="Cấu hình giao diện website (Logo, Footer, thông tin liên hệ, Màu sắc & Hiệu ứng)",
             )
             db.add(setting)
 
         await db.flush()
-        return self._to_response(payload)
+        return self._to_response(final_payload)
 
 
 setting_service = SettingService()

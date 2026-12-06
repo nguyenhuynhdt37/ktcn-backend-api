@@ -55,6 +55,7 @@ async def list_articles(
     page_size: int = Query(default=10, ge=1, le=100),
     search: str | None = Query(default=None),
     category_id: uuid.UUID | None = Query(default=None),
+    department_id: uuid.UUID | None = Query(default=None),
     category_slugs: list[str] | None = Query(default=None, alias="category_slugs"),
     category_slugs_arr: list[str] | None = Query(default=None, alias="category_slugs[]"),
     exclude_category_slugs: list[str] | None = Query(default=None, alias="exclude_category_slugs"),
@@ -159,6 +160,7 @@ async def list_articles(
         page_size=page_size,
         search=search,
         category_id=category_id,
+        department_id=department_id,
         category_slugs=parsed_category_slugs if parsed_category_slugs else None,
         exclude_category_slugs=parsed_exclude_category_slugs if parsed_exclude_category_slugs else None,
         author_id=author_id,
@@ -173,7 +175,8 @@ async def list_articles(
         deleted=deleted,
         sort_by=sort_by,
         sort_dir=sort_dir,
-        lang=lang
+        lang=lang,
+        current_user=current_user,
     )
 
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 0
@@ -250,7 +253,7 @@ async def get_article_stats(
     current_user: UserResponse = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ) -> ArticleStatsResponse:
-    return await article_service.get_article_stats(db)
+    return await article_service.get_article_stats(db, current_user=current_user)
 
 
 @router.put("/bulk-status", response_model=BulkActionResponse)
@@ -405,6 +408,26 @@ async def rewrite_article_content(
     """
     Sử dụng AI viết lại nội dung bài viết theo văn phong và từ khóa chính, bảo toàn ảnh base64.
     """
+    from sqlalchemy import select
+    from app.core.exceptions import ForbiddenException
+    from app.modules.article.models import Article
+
+    existing = (
+        await db.execute(
+            select(Article).where(Article.id == article_id, Article.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        article_service._ensure_owner_or_admin(existing, current_user)
+        if (
+            existing.is_draft
+            and existing.author_id != current_user.id
+            and not article_service._is_admin_user(current_user)
+        ):
+            raise ForbiddenException(
+                message="Quyền truy cập bị từ chối. Bạn không được quyền thao tác bản nháp của tác giả khác."
+            )
+
     from app.modules.article.seo_service import seo_service
     return await seo_service.rewrite_article(
         db=db,
@@ -440,6 +463,26 @@ async def summarize_article_content(
     """
     Sử dụng AI tự động tóm tắt bài viết dạng text thuần túy (không HTML) để điền vào phần tóm tắt (excerpt).
     """
+    from sqlalchemy import select
+    from app.core.exceptions import ForbiddenException
+    from app.modules.article.models import Article
+
+    existing = (
+        await db.execute(
+            select(Article).where(Article.id == article_id, Article.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        article_service._ensure_owner_or_admin(existing, current_user)
+        if (
+            existing.is_draft
+            and existing.author_id != current_user.id
+            and not article_service._is_admin_user(current_user)
+        ):
+            raise ForbiddenException(
+                message="Quyền truy cập bị từ chối. Bạn không được quyền thao tác bản nháp của tác giả khác."
+            )
+
     from app.modules.article.seo_service import seo_service
     return await seo_service.summarize_article(
         db=db,

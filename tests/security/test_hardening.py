@@ -100,6 +100,7 @@ def test_rate_limit_bucket_ignores_slugs_and_ids():
 async def test_rate_limit_key_is_not_derived_from_spoofed_headers(monkeypatch):
     from app.shared import redis as redis_module
 
+    redis_module.mark_redis_available()
     monkeypatch.setattr(redis_module, "redis_pool", object())
     seen = []
 
@@ -278,22 +279,22 @@ async def test_only_admins_see_other_users_contact_details(users_api, admin):
     app, service = users_api
     app.dependency_overrides[get_current_user] = lambda: UserResponse(
         id=MEMBER_ID, username="me", email="me@example.test", full_name="me",
-        is_admin=admin, roles=["admin"] if admin else ["member"],
+        is_admin=admin, roles=["admin"] if admin else ["collaborator"],
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
         response = await client.get("/api/v1/users?search=example")
+    if not admin:
+        assert response.status_code == 403
+        service.get_users_page.assert_not_awaited()
+        return
     assert response.status_code == 200
     items = {item["username"]: item for item in response.json()["items"]}
     assert items["me"]["email"] == "me@example.test"
-    assert service.get_users_page.await_args.kwargs["search_contact"] is admin
-    if admin:
-        assert items["other"]["email"] == "other@example.test"
-        assert items["other"]["phone"] == "0900000000"
-    else:
-        assert items["other"]["email"] == ""
-        assert items["other"]["phone"] is None
+    assert service.get_users_page.await_args.kwargs["search_contact"] is True
+    assert items["other"]["email"] == "other@example.test"
+    assert items["other"]["phone"] == "0900000000"
 
 
 # ── Article ownership ────────────────────────────────────────────────────────

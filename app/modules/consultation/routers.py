@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.exceptions import TooManyRequestsException
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.consultation.models import ConsultationRequestType, ConsultationStatus
 from app.modules.consultation.schemas import (
@@ -25,7 +25,7 @@ from app.shared.rate_limiter import check_rate_limit
 from app.shared.redis import get_redis
 
 portal_router = APIRouter()
-admin_router = APIRouter()
+admin_router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 @portal_router.post(
@@ -69,7 +69,7 @@ async def list_consultations(
     search: str | None = Query(default=None, max_length=120),
     status_filter: ConsultationStatus | None = Query(default=None, alias="status"),
     request_type: ConsultationRequestType | None = Query(default=None),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ConsultationPaginationResponse:
     del current_user
@@ -112,7 +112,7 @@ async def export_consultations(
     search: str | None = Query(default=None, max_length=120),
     status_filter: ConsultationStatus | None = Query(default=None, alias="status"),
     request_type: ConsultationRequestType | None = Query(default=None),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     del current_user
@@ -171,7 +171,7 @@ async def export_consultations(
 async def update_consultation(
     lead_id: uuid.UUID,
     payload: ConsultationUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ConsultationAdminResponse:
     item = await consultation_service.update_admin(

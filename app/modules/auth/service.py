@@ -1,6 +1,7 @@
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,14 @@ from app.modules.auth.schemas import (
 def hash_token(token: str) -> str:
     """Hash token before storing in database for security"""
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def ensure_can_manage_user(target: User, actor: Any) -> None:
+    if (
+        (getattr(target, "username", None) == "superadmin" or getattr(target, "role", None) == "super_admin")
+        and actor.role != "super_admin"
+    ):
+        raise ForbiddenException("Chỉ Super Admin được quản lý tài khoản Super Admin")
 
 
 class AuthService:
@@ -237,14 +246,66 @@ class AuthService:
         token.is_revoked = True
         await db.commit()
 
-    async def get_users_page(
-        self, db: AsyncSession, page: int, page_size: int, search: str | None = None, is_active: bool | None = None, is_deleted: bool = False,
-        search_contact: bool = True,
-    ):
-        if is_deleted:
-            query = select(User).where(User.deleted_at != None).options(selectinload(User.avatar))
+    async def _resolve_department_names(
+        self, db: AsyncSession, dept_ids: set[uuid.UUID]
+    ) -> dict[uuid.UUID, str]:
+        if not dept_ids:
+            return {}
+        from app.modules.auth.schemas import _extract_department_name
+        from app.modules.department.models import Department
+
+        res = await db.execute(
+            select(Department).where(
+                Department.id.in_(dept_ids), Department.deleted_at.is_(None)
+            )
+        )
+        scalars = getattr(res, "scalars", None)
+        if not callable(scalars):
+            return {}
+        out: dict[uuid.UUID, str] = {}
+        for d in scalars().all():
+            name = _extract_department_name(d)
+            if name:
+                out[d.id] = name
+        return out
+
+    async def _attach_department_name(self, db: AsyncSession, user: Any) -> Any:
+        dept_id = getattr(user, "department_id", None)
+        if dept_id is not None:
+            names = await self._resolve_department_names(db, {dept_id})
+            user.department_name = names.get(dept_id)
         else:
-            query = select(User).where(User.deleted_at == None).options(selectinload(User.avatar))
+            user.department_name = None
+        return user
+
+    async def _validate_department(self, db: AsyncSession, department_id: uuid.UUID) -> None:
+        from app.modules.department.models import Department
+
+        stmt = select(Department.id).where(
+            Department.id == department_id,
+            Department.deleted_at.is_(None),
+            Department.is_active.is_(True),
+        )
+        if not (await db.execute(stmt)).scalar_one_or_none():
+            raise BadRequestException("Khoa/Đơn vị trực thuộc không tồn tại hoặc đã ngừng hoạt động")
+
+    async def get_users_page(
+        self,
+        db: AsyncSession,
+        page: int,
+        page_size: int,
+        search: str | None = None,
+        is_active: bool | None = None,
+        is_deleted: bool = False,
+        search_contact: bool = True,
+        role: str | None = None,
+        department_id: uuid.UUID | None = None,
+    ):
+        opts = (selectinload(User.avatar),)
+        if is_deleted:
+            query = select(User).where(User.deleted_at != None).options(*opts)
+        else:
+            query = select(User).where(User.deleted_at == None).options(*opts)
 
         if search:
             condition = User.username.ilike(f"%{search}%") | User.full_name.ilike(f"%{search}%")
@@ -255,12 +316,27 @@ class AuthService:
         if is_active is not None:
             query = query.where(User.is_active == is_active)
 
+        if role:
+            if role == "super_admin":
+                query = query.where((User.role == "super_admin") | (User.username == "superadmin"))
+            else:
+                query = query.where(User.role == role, User.username != "superadmin")
+
+        if department_id is not None:
+            query = query.where(User.department_id == department_id)
+
         count_query = select(func.count()).select_from(query.subquery())
         total = await db.scalar(count_query)
 
         query = query.order_by(desc(User.created_at)).offset((page - 1) * page_size).limit(page_size)
         result = await db.execute(query)
         items = result.scalars().all()
+        dept_ids = {u.department_id for u in items if getattr(u, "department_id", None)}
+        dept_names = await self._resolve_department_names(db, dept_ids)
+        for u in items:
+            u.department_name = (
+                dept_names.get(u.department_id) if getattr(u, "department_id", None) else None
+            )
 
         total_pages = (total + page_size - 1) // page_size
         return items, total, total_pages
@@ -270,6 +346,18 @@ class AuthService:
         result = await db.execute(stmt)
         if result.scalars().first():
             raise BadRequestException("Username hoặc email đã tồn tại")
+
+        caller_role = getattr(current_user, "role", "admin")
+        target_role = "super_admin" if payload.username == "superadmin" else (payload.role or ("admin" if payload.is_admin else "collaborator"))
+        if target_role == "super_admin" and caller_role != "super_admin":
+            raise ForbiddenException("Chỉ Super Admin mới có quyền tạo tài khoản Super Admin")
+
+        if target_role == "faculty_admin" and payload.department_id is None:
+            raise BadRequestException("Tài khoản cấp Khoa bắt buộc phải chọn Khoa/Đơn vị trực thuộc")
+
+        target_dept_id = None if target_role in ("super_admin", "admin") else payload.department_id
+        if target_dept_id is not None:
+            await self._validate_department(db, target_dept_id)
 
         user = User(
             username=payload.username,
@@ -281,11 +369,15 @@ class AuthService:
             title=payload.title,
             avatar_id=payload.avatar_id,
             is_active=payload.is_active,
-            is_admin=payload.is_admin,
+            role=target_role,
+            is_admin=target_role in ("super_admin", "admin"),
+            department_id=target_dept_id,
         )
         db.add(user)
         await db.commit()
-        await db.refresh(user, ["avatar"])
+        if isinstance(user, User):
+            await db.refresh(user, ["avatar"])
+            await self._attach_department_name(db, user)
         return user
 
     async def update_user(self, db: AsyncSession, user_id: uuid.UUID, payload: UserUpdate, current_user):
@@ -301,9 +393,54 @@ class AuthService:
         if not current_user.is_admin:
             update_data.pop("is_admin", None)
             update_data.pop("is_active", None)
+            update_data.pop("role", None)
+            update_data.pop("department_id", None)
+        else:
+            caller_role = getattr(current_user, "role", "admin")
+            current_username = getattr(user, "username", None)
+            current_role = getattr(user, "role", "collaborator")
+            current_dept_id = getattr(user, "department_id", None)
+            ensure_can_manage_user(user, current_user)
+            if update_data.get("role") == "super_admin" and caller_role != "super_admin":
+                raise ForbiddenException("Chỉ Super Admin mới có quyền thay đổi tài khoản Super Admin")
+
+            if "role" in update_data and update_data["role"] is not None:
+                target_role = update_data["role"]
+            elif "is_admin" in update_data and update_data["is_admin"] is not None:
+                target_role = "admin" if update_data["is_admin"] else (
+                    "collaborator" if current_role in ("admin", "super_admin") else current_role
+                )
+            else:
+                target_role = current_role
+
+            if current_username == "superadmin":
+                target_role = "super_admin"
+
+            if target_role in ("super_admin", "admin"):
+                target_dept_id = None
+            elif "department_id" in update_data:
+                target_dept_id = update_data["department_id"]
+            else:
+                target_dept_id = current_dept_id
+
+            if target_role == "faculty_admin" and target_dept_id is None:
+                raise BadRequestException("Tài khoản cấp Khoa bắt buộc phải chọn Khoa/Đơn vị trực thuộc")
+
+            if target_dept_id is not None:
+                await self._validate_department(db, target_dept_id)
+
+            update_data["role"] = target_role
+            update_data["is_admin"] = target_role in ("super_admin", "admin")
+            update_data["department_id"] = target_dept_id
 
         # Xử lý cấp lại mật khẩu: chỉ Admin. Người dùng thường phải đổi qua
         # /admin/profile/password (bắt buộc nhập đúng mật khẩu hiện tại).
+        avatar_id = update_data.get("avatar_id")
+        if avatar_id is not None and avatar_id != user.avatar_id:
+            from app.modules.media.service import MediaService
+
+            await MediaService().validate_avatar(db, avatar_id, current_user.id, current_user.is_admin)
+
         password = update_data.pop("password", None)
         if password is not None:
             if not current_user.is_admin:
@@ -324,7 +461,9 @@ class AuthService:
             setattr(user, key, value)
 
         await db.commit()
-        await db.refresh(user, ["avatar"])
+        if isinstance(user, User):
+            await db.refresh(user, ["avatar"])
+            await self._attach_department_name(db, user)
         return user
 
     async def get_user_detail(self, db: AsyncSession, user_id: uuid.UUID):
@@ -333,10 +472,15 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user:
             raise NotFoundException("User không tồn tại")
+        if isinstance(user, User):
+            await self._attach_department_name(db, user)
         return user
 
     async def delete_user(self, db: AsyncSession, user_id: uuid.UUID, current_user):
         user = await self.get_user_detail(db, user_id)
+        ensure_can_manage_user(user, current_user)
+        if getattr(user, "id", None) == getattr(current_user, "id", None):
+            raise BadRequestException("Không thể tự xóa tài khoản đang đăng nhập")
         user.deleted_at = datetime.now(UTC)
         user.is_active = False
         await db.execute(
@@ -353,13 +497,16 @@ class AuthService:
         if not user:
             raise NotFoundException("User không tồn tại")
 
+        ensure_can_manage_user(user, current_user)
         if user.deleted_at is None:
             raise BadRequestException("Tài khoản không ở trạng thái bị xóa mềm")
 
         user.deleted_at = None
         user.is_active = True
         await db.commit()
-        await db.refresh(user, ["avatar"])
+        if isinstance(user, User):
+            await db.refresh(user, ["avatar"])
+            await self._attach_department_name(db, user)
         return user
 
     async def check_email_exists(self, db: AsyncSession, email: str) -> bool:
@@ -465,6 +612,8 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user:
             raise NotFoundException("Không tìm thấy người dùng")
+        if isinstance(user, User):
+            await self._attach_department_name(db, user)
         return user
 
     async def update_my_profile(
@@ -481,11 +630,20 @@ class AuthService:
             raise NotFoundException("Không tìm thấy người dùng")
 
         update_data = payload.model_dump(exclude_unset=True)
+        avatar_id = update_data.get("avatar_id")
+        if avatar_id is not None and avatar_id != user.avatar_id:
+            from app.modules.auth.schemas import _normalize_user_role
+            from app.modules.media.service import MediaService
+
+            role = _normalize_user_role(user.username, user.role, user.is_admin)
+            await MediaService().validate_avatar(db, avatar_id, user.id, role in ("admin", "super_admin"))
         for key, value in update_data.items():
             setattr(user, key, value)
 
         await db.commit()
-        await db.refresh(user, ["avatar"])
+        if isinstance(user, User):
+            await db.refresh(user, ["avatar"])
+            await self._attach_department_name(db, user)
         return user
 
     async def change_password(

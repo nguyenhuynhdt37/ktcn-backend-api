@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.audit.service import log_action
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.document.models import DocumentKind
 from app.modules.document.schemas import (
@@ -17,7 +17,7 @@ from app.modules.document.schemas import (
 )
 from app.modules.document.service import document_service
 
-admin_router = APIRouter()
+admin_router = APIRouter(dependencies=[Depends(require_admin)])
 portal_router = APIRouter()
 
 
@@ -52,7 +52,7 @@ async def list_documents_admin(
     search: Optional[str] = Query(default=None, max_length=100),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentPagination:
     items, total = await document_service.list_documents(
@@ -64,7 +64,7 @@ async def list_documents_admin(
 @admin_router.get("/{doc_id}", response_model=DocumentResponse)
 async def get_document(
     doc_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentResponse:
     return DocumentResponse.model_validate(await document_service.get_document(db, doc_id))
@@ -74,7 +74,7 @@ async def get_document(
 async def create_document(
     request: Request,
     payload: DocumentCreate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentResponse:
     doc = await document_service.create_document(db, payload)
@@ -91,7 +91,7 @@ async def update_document(
     request: Request,
     doc_id: uuid.UUID,
     payload: DocumentUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentResponse:
     doc = await document_service.update_document(db, doc_id, payload)
@@ -107,7 +107,7 @@ async def update_document(
 async def delete_document(
     request: Request,
     doc_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await document_service.delete_document(db, doc_id)

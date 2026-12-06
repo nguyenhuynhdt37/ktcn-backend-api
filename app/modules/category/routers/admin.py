@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.audit.service import log_action
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import get_current_user, require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.category.schemas import (
     AdminCategoryResponse,
@@ -54,7 +54,7 @@ async def check_category_slug_admin(
     slug: str,
     exclude_id: uuid.UUID | None = None,
     lang: str = "vi",
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> CategorySlugCheckResponse:
     """
@@ -81,7 +81,7 @@ async def get_category_admin(
 async def create_category_admin(
     request: Request,
     payload: CategoryCreate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminCategoryResponse:
     """
@@ -101,7 +101,7 @@ async def create_category_admin(
 async def reorder_categories_admin(
     request: Request,
     payload: CategoryReorderRequest,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -122,7 +122,7 @@ async def update_category_admin(
     request: Request,
     category_id: uuid.UUID,
     payload: CategoryUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminCategoryResponse:
     """
@@ -142,7 +142,7 @@ async def update_category_admin(
 async def delete_category_admin(
     request: Request,
     category_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """
@@ -159,7 +159,7 @@ async def delete_category_admin(
 async def restore_category_admin(
     request: Request,
     category_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminCategoryResponse:
     """

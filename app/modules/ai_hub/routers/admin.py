@@ -18,7 +18,7 @@ from app.modules.ai_hub.schemas import (
     AISpendResponse,
 )
 from app.modules.ai_hub.service import ai_hub_service
-from app.modules.auth.dependencies import get_current_user, require_admin
+from app.modules.auth.dependencies import require_admin
 from app.modules.auth.schemas import UserResponse
 from app.shared.ai.config import (
     get_active_embedding_model,
@@ -27,7 +27,7 @@ from app.shared.ai.config import (
     save_active_model,
 )
 
-ai_hub_router = APIRouter()
+ai_hub_router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 def get_embedding_priority_list() -> list[str]:
@@ -40,7 +40,7 @@ def get_embedding_priority_list() -> list[str]:
     status_code=status.HTTP_200_OK,
 )
 async def get_ai_models(
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
 ) -> AISettingsResponse:
     """
     Lấy danh sách các mô hình khả dụng, phân tách thành nhánh Chat và nhánh Embedding.
@@ -163,7 +163,7 @@ async def get_ai_spend(
 async def call_ai_playground(
     payload: AIPlaygroundRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
 ) -> AIPlaygroundResponse:
     """
     Thực hiện cuộc gọi thử nghiệm trực tiếp từ Playground.
@@ -228,7 +228,7 @@ async def call_ai_playground(
 async def call_ai_embedding_playground(
     payload: AIEmbeddingPlaygroundRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
 ) -> AIEmbeddingPlaygroundResponse:
     """
     Thực hiện vector hóa thử nghiệm từ Embedding Settings.

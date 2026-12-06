@@ -23,6 +23,7 @@ class GalleryCreate(BaseModel):
     cover_object_key: Optional[str] = None
     sort_order: int = 0
     is_active: bool = True
+    is_pinned: bool = False
     translations: dict[str, GalleryTranslationInput]
     items: list[GalleryItemInput] = []
 
@@ -32,6 +33,7 @@ class GalleryUpdate(BaseModel):
     cover_object_key: Optional[str] = None
     sort_order: Optional[int] = None
     is_active: Optional[bool] = None
+    is_pinned: Optional[bool] = None
     translations: Optional[dict[str, GalleryTranslationInput]] = None
     items: Optional[list[GalleryItemInput]] = None
 
@@ -54,6 +56,7 @@ class GalleryResponse(BaseModel):
     cover_object_key: Optional[str] = None
     sort_order: int
     is_active: bool
+    is_pinned: bool
     title: str = ""
     description: Optional[str] = None
     translations: dict[str, Any] = {}

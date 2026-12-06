@@ -32,8 +32,10 @@ from app.modules.auth.schemas import (
     UserResponse,
     UserSessionResponse,
     UserUpdate,
+    _extract_department_name,
+    _normalize_user_role,
 )
-from app.modules.auth.service import AuthService, hash_token
+from app.modules.auth.service import AuthService, ensure_can_manage_user, hash_token
 from app.shared.client_ip import get_client_ip
 from app.shared.rate_limiter import check_rate_limit, clear_memory_rate_limit
 from app.shared.redis import get_redis, is_redis_temporarily_unavailable
@@ -249,12 +251,12 @@ async def get_me(current_user: UserResponse = Depends(get_current_user)) -> User
 @users_router.get("/check-email")
 async def check_email_exists(
     email: str,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
     Kiểm tra xem email đã tồn tại trong hệ thống hay chưa.
-    Yêu cầu: Đăng nhập
+    Yêu cầu: Admin
     """
     exists = await auth_service.check_email_exists(db, email)
     return {"exists": exists}
@@ -267,18 +269,16 @@ async def list_users(
     search: str | None = None,
     is_active: bool | None = None,
     is_deleted: bool = False,
-    current_user: UserResponse = Depends(get_current_user),
+    role: str | None = None,
+    role_code: str | None = None,
+    department_id: uuid.UUID | None = None,
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> UserListResponse:
     """
-    Get a paginated, filtered list of users.
+    Get a paginated, filtered list of users (chỉ dành cho Admin).
     """
-    if is_deleted and not current_user.is_admin:
-        raise ForbiddenException(
-            message="Chỉ Admin mới có quyền xem danh sách tài khoản đã bị xóa",
-            error_code="FORBIDDEN_ACCESS"
-        )
-
+    effective_role = role or role_code
     items, total, total_pages = await auth_service.get_users_page(
         db,
         page=page,
@@ -286,11 +286,10 @@ async def list_users(
         search=search,
         is_active=is_active,
         is_deleted=is_deleted,
-        search_contact=current_user.is_admin,
+        search_contact=True,
+        role=effective_role,
+        department_id=department_id,
     )
-    # Thành viên thường chỉ cần tên/ảnh (vd: lọc tác giả); email & SĐT chỉ dành cho Admin.
-    can_view_contact = current_user.is_admin
-    from app.core.config import settings
     protocol = "https" if settings.MINIO_SECURE else "http"
     list_items = []
     for item in items:
@@ -304,16 +303,27 @@ async def list_users(
         else:
             avatar_url = None
 
+        resolved_role = _normalize_user_role(
+            item.username, getattr(item, "role", None), item.is_admin
+        )
+        dept_name = getattr(item, "department_name", None) or _extract_department_name(
+            getattr(item, "department", None)
+        )
+
         list_items.append(
             UserListItemResponse(
                 id=item.id,
                 username=item.username,
-                email=item.email if can_view_contact or item.id == current_user.id else "",
-                phone=item.phone if can_view_contact or item.id == current_user.id else None,
+                email=item.email,
+                phone=item.phone,
                 full_name=item.full_name,
                 avatar_url=avatar_url,
+                role=resolved_role,
+                roles=[resolved_role],
+                department_id=getattr(item, "department_id", None),
+                department_name=dept_name,
                 is_active=item.is_active,
-                is_admin=item.is_admin,
+                is_admin=resolved_role in ("super_admin", "admin"),
                 last_login=item.last_login,
                 created_at=item.created_at,
             )
@@ -332,21 +342,21 @@ async def list_users(
 async def create_user(
     request: Request,
     payload: UserCreate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> UserDetailResponse:
     """
     Tạo một tài khoản thành viên mới trong hệ thống.
     """
-    if not current_user.is_admin:
-        raise ForbiddenException(
-            message="Chỉ Admin mới có quyền tạo tài khoản thành viên mới",
-            error_code="FORBIDDEN_ACCESS"
-        )
     user = await auth_service.create_user(db, payload, current_user)
     await log_action(
         db, current_user, "USER_CREATED", "user", user.id,
-        {"username": user.username, "email": user.email},
+        {
+            "username": user.username,
+            "email": user.email,
+            "role": user.role,
+            "department_id": str(user.department_id) if user.department_id else None,
+        },
         request,
     )
     await db.commit()
@@ -356,15 +366,21 @@ async def create_user(
 @users_router.get("/check-username")
 async def check_username_exists(
     username: str,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
     Kiểm tra xem username đã tồn tại trong hệ thống hay chưa.
-    Yêu cầu: Đăng nhập
+    Yêu cầu: Admin
     """
     exists = await auth_service.check_username_exists(db, username)
     return {"exists": exists}
+
+
+async def require_managed_account(db: AsyncSession, actor: UserResponse, user_id: uuid.UUID) -> None:
+    require_self_or_admin(actor, user_id)
+    if actor.id != user_id and actor.role != "super_admin":
+        ensure_can_manage_user(await auth_service.get_user_detail(db, user_id), actor)
 
 
 @users_router.get("/{user_id}", response_model=UserDetailResponse)
@@ -378,6 +394,7 @@ async def get_user_detail(
     """
     require_self_or_admin(current_user, user_id)
     user = await auth_service.get_user_detail(db, user_id)
+    ensure_can_manage_user(user, current_user)
     return UserDetailResponse.model_validate(user)
 
 
@@ -400,7 +417,9 @@ async def update_user(
             error_code="FORBIDDEN_ACCESS"
         )
 
-    changes = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
+    changes = payload.model_dump(mode="json", exclude_unset=True)
+    if "password" in changes:
+        changes["password"] = "***"
     user = await auth_service.update_user(db, user_id, payload, current_user)
     await log_action(db, current_user, "USER_UPDATED", "user", user_id, changes, request)
     await db.commit()
@@ -418,17 +437,12 @@ async def update_user(
 async def delete_user(
     request: Request,
     user_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
     Xóa tài khoản thành viên khỏi hệ thống (soft delete).
     """
-    if not current_user.is_admin:
-        raise ForbiddenException(
-            message="Chỉ Admin mới có quyền xóa tài khoản thành viên",
-            error_code="FORBIDDEN_ACCESS"
-        )
     await auth_service.delete_user(db, user_id, current_user)
     await log_action(db, current_user, "USER_DELETED", "user", user_id, None, request)
     await db.commit()
@@ -439,17 +453,12 @@ async def delete_user(
 async def restore_user(
     request: Request,
     user_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> UserDetailResponse:
     """
     Khôi phục tài khoản thành viên bị xóa mềm (chỉ dành cho Admin).
     """
-    if not current_user.is_admin:
-        raise ForbiddenException(
-            message="Chỉ Admin mới có quyền khôi phục tài khoản thành viên",
-            error_code="FORBIDDEN_ACCESS"
-        )
     user = await auth_service.restore_user(db, user_id, current_user)
     await log_action(db, current_user, "USER_RESTORED", "user", user_id, None, request)
     await db.commit()
@@ -469,7 +478,7 @@ async def get_user_sessions(
     Lấy danh sách tất cả phiên đăng nhập (còn hạn) của một tài khoản.
     Bao gồm cả phiên đang hoạt động và đã bị thu hồi.
     """
-    require_self_or_admin(current_user, user_id)
+    await require_managed_account(db, current_user, user_id)
     return await auth_service.get_user_sessions(db, user_id)
 
 
@@ -486,7 +495,7 @@ async def get_login_history(
     Lấy lịch sử đăng nhập có phân trang của một tài khoản.
     Có thể lọc theo trạng thái: 'success' hoặc 'failed'.
     """
-    require_self_or_admin(current_user, user_id)
+    await require_managed_account(db, current_user, user_id)
     return await auth_service.get_login_history(
         db, user_id, page=page, page_size=page_size, status=status
     )
@@ -502,7 +511,7 @@ async def revoke_user_session(
     """
     Thu hồi (đăng xuất từ xa) một phiên đăng nhập cụ thể của người dùng.
     """
-    require_self_or_admin(current_user, user_id)
+    await require_managed_account(db, current_user, user_id)
     await auth_service.revoke_user_session(db, user_id, session_id)
     return {"success": True}
 
@@ -516,7 +525,7 @@ async def revoke_all_user_sessions(
     """
     Thu hồi tất cả phiên đăng nhập đang hoạt động của người dùng.
     """
-    require_self_or_admin(current_user, user_id)
+    await require_managed_account(db, current_user, user_id)
     revoked_count = await auth_service.revoke_all_user_sessions(db, user_id)
     return {"success": True, "revoked_count": revoked_count}
 
@@ -531,6 +540,7 @@ async def lock_user(
     """
     Khoá tài khoản người dùng.
     """
+    await require_managed_account(db, current_user, user_id)
     result = await auth_service.lock_user(db, user_id)
     await log_action(db, current_user, "USER_LOCKED", "user", user_id, None, request)
     await db.commit()
@@ -547,6 +557,7 @@ async def unlock_user(
     """
     Mở khoá tài khoản người dùng.
     """
+    await require_managed_account(db, current_user, user_id)
     result = await auth_service.unlock_user(db, user_id)
     await log_action(db, current_user, "USER_UNLOCKED", "user", user_id, None, request)
     await db.commit()
@@ -563,5 +574,5 @@ async def get_anomaly_report(
     Tạo báo cáo phát hiện hành vi bất thường cho một tài khoản.
     Phân tích: brute-force, IP mới, giờ đăng nhập bất thường, quá nhiều phiên.
     """
-    require_self_or_admin(current_user, user_id)
+    await require_managed_account(db, current_user, user_id)
     return await auth_service.get_anomaly_report(db, user_id)

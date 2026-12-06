@@ -20,6 +20,8 @@ from app.modules.auth.schemas import (
     ProfileUpdateRequest,
     UserResponse,
     UserSessionResponse,
+    _extract_department_name,
+    _normalize_user_role,
 )
 from app.modules.auth.service import AuthService
 
@@ -41,6 +43,9 @@ def _resolve_avatar_url(user) -> str | None:
     return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{avatar_url}"
 def _build_profile_response(user, roles: list[str]) -> MyProfileResponse:
     """Chuyển User entity thành MyProfileResponse."""
+    resolved_role = _normalize_user_role(
+        user.username, getattr(user, "role", None), user.is_admin
+    )
     return MyProfileResponse(
         id=user.id,
         username=user.username,
@@ -50,9 +55,13 @@ def _build_profile_response(user, roles: list[str]) -> MyProfileResponse:
         bio=user.bio,
         title=user.title,
         avatar_url=_resolve_avatar_url(user),
-        roles=roles,
+        role=resolved_role,
+        roles=roles or [resolved_role],
+        department_id=getattr(user, "department_id", None),
+        department_name=getattr(user, "department_name", None)
+        or _extract_department_name(getattr(user, "department", None)),
         is_active=user.is_active,
-        is_admin=user.is_admin,
+        is_admin=resolved_role in ("super_admin", "admin"),
         last_login=user.last_login,
         created_at=user.created_at,
         updated_at=user.updated_at,

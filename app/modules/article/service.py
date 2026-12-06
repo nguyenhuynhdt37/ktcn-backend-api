@@ -157,12 +157,70 @@ class ArticleService:
         return slug_candidate
 
     @staticmethod
-    def _ensure_owner_or_admin(article: Article, current_user: Any) -> None:
-        """Chỉ tác giả hoặc quản trị viên mới được thay đổi trạng thái/thuộc tính bài viết."""
+    def _is_admin_user(current_user: Any) -> bool:
         roles = getattr(current_user, "roles", []) or []
-        is_user_admin = getattr(current_user, "is_admin", False) or "admin" in roles or "super_admin" in roles
-        if article.author_id != current_user.id and not is_user_admin:
-            raise ForbiddenException(message="Bạn không có quyền thao tác với bài viết của tác giả khác.")
+        role = getattr(current_user, "role", None)
+        return bool(
+            getattr(current_user, "is_admin", False)
+            or role in ("admin", "super_admin")
+            or "admin" in roles
+            or "super_admin" in roles
+        )
+
+    @classmethod
+    def _is_faculty_admin(cls, current_user: Any) -> bool:
+        if cls._is_admin_user(current_user):
+            return False
+        roles = getattr(current_user, "roles", []) or []
+        role = getattr(current_user, "role", None)
+        return role == "faculty_admin" or "faculty_admin" in roles
+
+    @staticmethod
+    def _faculty_allowed_ids(current_user: Any) -> set[uuid.UUID]:
+        raw_allowed = getattr(current_user, "allowed_department_ids", None)
+        if raw_allowed is not None:
+            return set(raw_allowed)
+        dept_id = getattr(current_user, "department_id", None)
+        return {dept_id} if dept_id else set()
+
+    @classmethod
+    def _can_pin_article(cls, current_user: Any) -> bool:
+        return cls._is_admin_user(current_user) or cls._is_faculty_admin(current_user)
+
+    @classmethod
+    def _can_access_article(cls, article: Article, current_user: Any) -> bool:
+        if cls._is_admin_user(current_user):
+            return True
+        if cls._is_faculty_admin(current_user):
+            allowed = cls._faculty_allowed_ids(current_user)
+            return article.department_id is not None and article.department_id in allowed
+        return article.author_id == current_user.id
+
+    @classmethod
+    def _ensure_owner_or_admin(cls, article: Article, current_user: Any) -> None:
+        """Chỉ tác giả, tài khoản Khoa thuộc phạm vi hoặc quản trị viên mới được thao tác bài viết."""
+        if not cls._can_access_article(article, current_user):
+            raise ForbiddenException(message="Bạn không có quyền thao tác với bài viết của tác giả/đơn vị khác.")
+
+    async def _validate_program_link(
+        self,
+        db: AsyncSession,
+        program_id: uuid.UUID,
+        department_id: uuid.UUID | None,
+        current_user: Any,
+    ) -> None:
+        from app.modules.program.models import Program
+
+        query = select(Program).where(Program.id == program_id, Program.deleted_at.is_(None))
+        if self._is_faculty_admin(current_user):
+            query = query.where(Program.department_id.in_(self._faculty_allowed_ids(current_user)))
+        else:
+            if department_id is not None:
+                query = query.where(Program.department_id == department_id)
+            if not self._is_admin_user(current_user):
+                query = query.where(Program.is_active.is_(True), Program.is_published.is_(True))
+        if (await db.execute(query)).scalar_one_or_none() is None:
+            raise BadRequestException(message="Chương trình đào tạo không khả dụng với bài viết này.")
 
     async def _trigger_article_publish_notification(
         self,
@@ -226,6 +284,7 @@ class ArticleService:
         page_size: int = 10,
         search: str | None = None,
         category_id: uuid.UUID | None = None,
+        department_id: uuid.UUID | None = None,
         category_slugs: list[str] | None = None,
         exclude_category_slugs: list[str] | None = None,
         author_id: uuid.UUID | None = None,
@@ -241,6 +300,7 @@ class ArticleService:
         sort_by: str = "created_at",
         sort_dir: str = "desc",
         lang: str = "vi",
+        current_user: Any = None,
     ) -> tuple[list[Article], int]:
         """
         Query danh sách bài viết từ database với phân trang, lọc và sắp xếp động tối ưu (Admin CMS).
@@ -262,6 +322,36 @@ class ArticleService:
         builder.admin_scope(deleted=deleted)
         builder.with_portal_relations()
 
+        # Phân quyền theo vai trò người dùng
+        if current_user is not None and not self._is_admin_user(current_user):
+            if self._is_faculty_admin(current_user):
+                allowed = self._faculty_allowed_ids(current_user)
+                if department_id is not None and department_id not in allowed:
+                    raise ForbiddenException(
+                        message="Bạn không có quyền xem bài viết của Khoa/Đơn vị khác."
+                    )
+                if allowed:
+                    builder.query = builder.query.where(
+                        Article.department_id.in_(allowed)
+                    )
+                else:
+                    builder.query = builder.query.where(Article.id.is_(None))
+                if is_draft:
+                    builder.query = builder.query.where(
+                        Article.author_id == current_user.id
+                    )
+                elif is_draft is None:
+                    builder.query = builder.query.where(
+                        Article.is_draft.is_(False)
+                        | (Article.author_id == current_user.id)
+                    )
+            else:
+                if author_id is not None and author_id != current_user.id:
+                    raise ForbiddenException(
+                        message="Cộng tác viên chỉ được xem danh sách bài viết của chính mình."
+                    )
+                author_id = current_user.id
+
         # Đóng gói filter params
         filter_params = ArticleFilterParams(
             category_id=category_id,
@@ -275,6 +365,9 @@ class ArticleService:
             status=status
         )
         builder.filter(filter_params)
+
+        if department_id is not None:
+            builder.query = builder.query.where(Article.department_id == department_id)
 
         # Bổ sung các bộ lọc đặc thù chỉ Admin mới có
         if is_draft is not None:
@@ -510,9 +603,8 @@ class ArticleService:
                 failed_ids.append(art_id)
                 continue
 
-            # Phân quyền: Chỉ chủ sở hữu bài viết hoặc admin mới được thực hiện bulk action lên bài viết đó
-            is_user_admin = getattr(current_user, "is_admin", False) or "admin" in getattr(current_user, "roles", []) or "super_admin" in getattr(current_user, "roles", [])
-            if article.author_id != current_user.id and not is_user_admin:
+            # Phân quyền: Chỉ chủ sở hữu bài viết, tài khoản Khoa thuộc phạm vi hoặc admin mới được thực hiện bulk action
+            if not self._can_access_article(article, current_user):
                 failed_count += 1
                 failed_ids.append(art_id)
                 continue
@@ -622,21 +714,40 @@ class ArticleService:
             message=message
         )
 
-    async def get_article_stats(self, db: AsyncSession) -> ArticleStatsResponse:
+    async def get_article_stats(
+        self, db: AsyncSession, current_user: Any = None
+    ) -> ArticleStatsResponse:
         """
         Lấy thống kê nhanh số lượng bài viết và số lượt xem trong tháng.
         """
+        scope_cond = []
+        if current_user is not None and not self._is_admin_user(current_user):
+            if self._is_faculty_admin(current_user):
+                allowed = self._faculty_allowed_ids(current_user)
+                if allowed:
+                    scope_cond.append(Article.department_id.in_(allowed))
+                    scope_cond.append(
+                        Article.is_draft.is_(False)
+                        | (Article.author_id == current_user.id)
+                    )
+                else:
+                    scope_cond.append(Article.id.is_(None))
+            else:
+                scope_cond.append(Article.author_id == current_user.id)
+
         # 1. Đếm bài viết theo các trạng thái (chưa xóa mềm)
         stmt_statuses = (
             select(Article.status, func.count(Article.id))
-            .where(Article.deleted_at == None)
+            .where(Article.deleted_at == None, *scope_cond)
             .group_by(Article.status)
         )
         res_statuses = await db.execute(stmt_statuses)
         status_counts = {status: count for status, count in res_statuses.all()}
 
         # 2. Đếm số lượng trong thùng rác (đã xóa mềm)
-        stmt_trash = select(func.count(Article.id)).where(Article.deleted_at != None)
+        stmt_trash = select(func.count(Article.id)).where(
+            Article.deleted_at != None, *scope_cond
+        )
         res_trash = await db.execute(stmt_trash)
         trash_count = res_trash.scalar() or 0
 
@@ -646,7 +757,11 @@ class ArticleService:
 
         stmt_views = (
             select(func.sum(Article.view_count))
-            .where(Article.deleted_at == None, Article.published_at >= start_of_month)
+            .where(
+                Article.deleted_at == None,
+                Article.published_at >= start_of_month,
+                *scope_cond,
+            )
         )
         res_views = await db.execute(stmt_views)
         total_views = res_views.scalar() or 0
@@ -697,6 +812,12 @@ class ArticleService:
             raise NotFoundException(message="Không tìm thấy bài viết hoặc bài viết đã bị xóa.")
 
         self._ensure_owner_or_admin(article, current_user)
+        if (
+            payload.is_pinned is not None
+            and (payload.is_pinned or article.is_pinned)
+            and not self._can_pin_article(current_user)
+        ):
+            raise ForbiddenException(message="Cộng tác viên không có quyền ghim bài viết.")
 
         changes = {}
         if payload.is_pinned is not None:
@@ -771,17 +892,58 @@ class ArticleService:
             if not category:
                 raise BadRequestException(message="Danh mục không tồn tại hoặc đã bị xóa.")
 
-        if payload.department_id:
+        if payload.is_pinned and not self._can_pin_article(current_user):
+            raise ForbiddenException(message="Cộng tác viên không có quyền ghim bài viết.")
+
+        effective_department_id = payload.department_id
+        if self._is_faculty_admin(current_user):
+            allowed = self._faculty_allowed_ids(current_user)
+            if not allowed:
+                raise ForbiddenException(
+                    message="Đơn vị quản lý của Tài khoản Khoa không tồn tại hoặc đã ngừng hoạt động."
+                )
+            if effective_department_id is None:
+                effective_department_id = getattr(current_user, "department_id", None)
+            if effective_department_id is None or effective_department_id not in allowed:
+                raise ForbiddenException(
+                    message="Tài khoản Khoa không được gán bài viết cho Khoa/Đơn vị khác."
+                )
+        elif not self._is_admin_user(current_user):
+            user_dept_id = getattr(current_user, "department_id", None)
+            if effective_department_id is not None and effective_department_id != user_dept_id:
+                raise ForbiddenException(
+                    message="Cộng tác viên không được gán bài viết cho Khoa/Đơn vị khác."
+                )
+            if effective_department_id is None:
+                effective_department_id = user_dept_id
+
+        if effective_department_id:
             from app.modules.department.models import Department
-            if not (await db.execute(select(Department.id).where(Department.id == payload.department_id, Department.deleted_at.is_(None)))).scalar():
-                raise BadRequestException(message="Đơn vị liên quan không tồn tại hoặc đã bị xóa.")
-        if payload.program_id:
-            from app.modules.program.models import Program
-            program = (await db.execute(select(Program).where(Program.id == payload.program_id, Program.deleted_at.is_(None)))).scalar_one_or_none()
-            if not program:
-                raise BadRequestException(message="Chương trình đào tạo không tồn tại hoặc đã bị xóa.")
-            if payload.department_id and program.department_id != payload.department_id:
-                raise BadRequestException(message="Chương trình đào tạo không thuộc đơn vị đã chọn.")
+
+            active_dept_id = (
+                await db.execute(
+                    select(Department.id).where(
+                        Department.id == effective_department_id,
+                        Department.deleted_at.is_(None),
+                        Department.is_active.is_(True),
+                    )
+                )
+            ).scalar_one_or_none()
+            if not active_dept_id:
+                if (
+                    payload.department_id is None
+                    and not self._is_faculty_admin(current_user)
+                    and not self._is_admin_user(current_user)
+                ):
+                    effective_department_id = None
+                else:
+                    raise BadRequestException(
+                        message="Đơn vị liên quan không tồn tại hoặc đã ngừng hoạt động."
+                    )
+        if payload.program_id is not None:
+            await self._validate_program_link(
+                db, payload.program_id, effective_department_id, current_user
+            )
 
         # 2. Kiểm tra Tags nếu có truyền
         tags_list = []
@@ -822,7 +984,7 @@ class ArticleService:
 
         article = Article(
             category_id=category_id,
-            department_id=payload.department_id,
+            department_id=effective_department_id,
             program_id=payload.program_id,
             article_type=payload.article_type,
             author_id=current_user.id,
@@ -988,6 +1150,13 @@ class ArticleService:
         from app.modules.tag.models import TagTranslation
 
         offset = (page - 1) * page_size
+        extra_cond = []
+        if self._is_faculty_admin(current_user):
+            allowed = self._faculty_allowed_ids(current_user)
+            if allowed:
+                extra_cond.append(Article.department_id.in_(allowed))
+            else:
+                extra_cond.append(Article.id.is_(None))
 
         # Query items
         stmt = (
@@ -995,7 +1164,8 @@ class ArticleService:
             .where(
                 Article.author_id == current_user.id,
                 Article.is_draft == True,
-                Article.deleted_at == None
+                Article.deleted_at == None,
+                *extra_cond,
             )
             .options(
                 joinedload(Article.category).options(
@@ -1019,7 +1189,8 @@ class ArticleService:
         count_stmt = select(func.count(Article.id)).where(
             Article.author_id == current_user.id,
             Article.is_draft == True,
-            Article.deleted_at == None
+            Article.deleted_at == None,
+            *extra_cond,
         )
         count_res = await db.execute(count_stmt)
         total = count_res.scalar() or 0
@@ -1035,10 +1206,19 @@ class ArticleService:
         """
         Đếm tổng số bài viết nháp (DRAFT) của chính tác giả đang đăng nhập.
         """
+        extra_cond = []
+        if self._is_faculty_admin(current_user):
+            allowed = self._faculty_allowed_ids(current_user)
+            if allowed:
+                extra_cond.append(Article.department_id.in_(allowed))
+            else:
+                extra_cond.append(Article.id.is_(None))
+
         stmt = select(func.count(Article.id)).where(
             Article.author_id == current_user.id,
             Article.is_draft == True,
-            Article.deleted_at == None
+            Article.deleted_at == None,
+            *extra_cond,
         )
         res = await db.execute(stmt)
         return res.scalar() or 0
@@ -1079,9 +1259,9 @@ class ArticleService:
         if not article:
             raise NotFoundException(message="Không tìm thấy bài viết hoặc bài viết đã bị xóa.")
 
-        # Phân quyền bản nháp (DRAFT): chỉ tác giả của bản nháp hoặc admin mới được quyền đọc
-        is_user_admin = getattr(current_user, "is_admin", False) or "admin" in getattr(current_user, "roles", []) or "super_admin" in getattr(current_user, "roles", [])
-        if article.is_draft and article.author_id != current_user.id and not is_user_admin:
+        # Phân quyền đọc chi tiết bài viết trong Admin CMS
+        self._ensure_owner_or_admin(article, current_user)
+        if article.is_draft and article.author_id != current_user.id and not self._is_admin_user(current_user):
             raise ForbiddenException(message="Quyền truy cập bị từ chối. Bạn không được quyền xem bản nháp của tác giả khác.")
 
         # Apply translation phẳng
@@ -1135,9 +1315,57 @@ class ArticleService:
         was_published = (article.status == ArticleStatus.PUBLISHED and not article.is_draft)
 
         # 2. Phân quyền chỉnh sửa (Edit Security)
-        is_user_admin = getattr(current_user, "is_admin", False) or "admin" in getattr(current_user, "roles", []) or "super_admin" in getattr(current_user, "roles", [])
-        if article.author_id != current_user.id and not is_user_admin:
-            raise ForbiddenException(message="Bạn không có quyền chỉnh sửa bài viết của tác giả khác.")
+        self._ensure_owner_or_admin(article, current_user)
+        if (
+            payload.is_pinned is not None
+            and (payload.is_pinned or article.is_pinned)
+            and not self._can_pin_article(current_user)
+        ):
+            raise ForbiddenException(message="Cộng tác viên không có quyền ghim bài viết.")
+
+        changes = {}
+        if "department_id" in payload.model_fields_set:
+            if self._is_faculty_admin(current_user):
+                allowed = self._faculty_allowed_ids(current_user)
+                if payload.department_id is None:
+                    payload.department_id = getattr(current_user, "department_id", None)
+                if payload.department_id is None or payload.department_id not in allowed:
+                    raise ForbiddenException(
+                        message="Tài khoản Khoa không được chuyển bài viết sang Khoa/Đơn vị khác."
+                    )
+            elif (
+                not self._is_admin_user(current_user)
+                and payload.department_id != article.department_id
+            ):
+                raise ForbiddenException(
+                    message="Cộng tác viên không được đổi đơn vị của bài viết."
+                )
+
+            if payload.department_id is not None:
+                from app.modules.department.models import Department
+
+                active_dept_id = (
+                    await db.execute(
+                        select(Department.id).where(
+                            Department.id == payload.department_id,
+                            Department.deleted_at.is_(None),
+                            Department.is_active.is_(True),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if not active_dept_id:
+                    raise BadRequestException(
+                        message="Đơn vị liên quan không tồn tại hoặc đã ngừng hoạt động."
+                    )
+
+        department_id = (
+            payload.department_id if "department_id" in payload.model_fields_set else article.department_id
+        )
+        program_id = payload.program_id if "program_id" in payload.model_fields_set else article.program_id
+        if program_id is not None and (
+            program_id != article.program_id or department_id != article.department_id
+        ):
+            await self._validate_program_link(db, program_id, department_id, current_user)
 
         # Tự động trích xuất category_id từ object category nếu category_id là None
         category_id = payload.category_id
@@ -1707,10 +1935,8 @@ class ArticleService:
         """
         article = await self.get_article_detail(db, article_id=article_id, current_user=current_user)
 
-        # Check quyền xóa: Phải là chủ sở hữu bài viết hoặc admin
-        is_user_admin = getattr(current_user, "is_admin", False) or "admin" in getattr(current_user, "roles", []) or "super_admin" in getattr(current_user, "roles", [])
-        if article.author_id != current_user.id and not is_user_admin:
-            raise ForbiddenException(message="Bạn không có quyền xóa bài viết của tác giả khác.")
+        # Check quyền xóa: Phải là chủ sở hữu bài viết, tài khoản Khoa thuộc phạm vi hoặc admin
+        self._ensure_owner_or_admin(article, current_user)
 
         article.deleted_at = datetime.now(UTC)
         db.add(article)

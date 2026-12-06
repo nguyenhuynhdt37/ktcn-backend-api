@@ -123,6 +123,7 @@ async def test_rate_limit_returns_429_when_the_window_is_full(monkeypatch):
         async def close(self):
             return None
 
+    redis_module.mark_redis_available()
     monkeypatch.setattr("app.core.middleware.rate_limit.aioredis.Redis", FakeRedis)
     middleware = RateLimitMiddleware(None)
     called = False

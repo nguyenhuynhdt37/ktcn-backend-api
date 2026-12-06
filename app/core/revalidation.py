@@ -83,19 +83,31 @@ class RevalidationService:
         )
         self._debounce = debounce
         self._pending: asyncio.Task[None] | None = None
+        self._notifying: bool = False
+        self._dirty_while_notifying: bool = False
 
     def schedule(self) -> None:
         """Gộp nhiều thay đổi liên tiếp thành một lần gọi."""
-        if self._pending is not None and not self._pending.done():
-            return
         if not self._targets():
+            return
+        if self._pending is not None and not self._pending.done():
+            if self._notifying:
+                self._dirty_while_notifying = True
             return
         self._pending = asyncio.create_task(self._run())
 
     async def _run(self) -> None:
         try:
-            await asyncio.sleep(self._debounce)
-            await self.notify_all()
+            while True:
+                self._dirty_while_notifying = False
+                await asyncio.sleep(self._debounce)
+                self._notifying = True
+                try:
+                    await self.notify_all()
+                finally:
+                    self._notifying = False
+                if not self._dirty_while_notifying:
+                    break
         except Exception as exc:  # noqa: BLE001 - không để lỗi lan sang request khác
             logger.warning("Revalidate frontend thất bại: {}", exc)
 

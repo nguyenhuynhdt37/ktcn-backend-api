@@ -13,11 +13,15 @@ from anyio.to_thread import run_sync
 from botocore.config import Config
 from loguru import logger
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import (
+    BadRequestException,
+    ForbiddenException,
+    NotFoundException,
+)
 from app.modules.media.models import MediaItem
 
 # Content types a browser executes as a document/script. Served from the API
@@ -48,6 +52,25 @@ INLINE_SAFE_CONTENT_TYPES = frozenset({
     "application/pdf",
     "video/mp4", "video/webm", "video/ogg",
     "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/webm",
+})
+
+# Passive media types allowed for Collaborator article/profile uploads.
+COLLABORATOR_ALLOWED_MEDIA_TYPES = frozenset({
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    "application/pdf",
+    "video/mp4",
+    "video/webm",
+    "video/ogg",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/ogg",
+    "audio/wav",
+    "audio/webm",
 })
 
 SVG_DANGEROUS_PATTERN = re.compile(
@@ -844,6 +867,244 @@ class MediaService:
             )
         )
         return url
+
+    # ─── Access Control Helpers ───────────────────────────────────────────────
+
+    def ensure_user_can_upload_media(
+        self,
+        *,
+        current_user: Any,
+        content_type: str | None,
+        parent_id: uuid.UUID | None,
+    ) -> None:
+        """
+        Giới hạn quyền upload media của tài khoản không phải Admin:
+        - Không được upload trực tiếp vào cây thư mục thư viện chung (`parent_id` phải là None).
+        - Cộng tác viên (`collaborator`) chỉ được tải các định dạng media thụ động phục vụ bài viết/ảnh đại diện.
+        """
+        if getattr(current_user, "is_admin", False):
+            return
+
+        if parent_id is not None:
+            raise ForbiddenException(
+                message="Bạn không có quyền tải tập tin vào thư mục thư viện hệ thống"
+            )
+
+        role = getattr(current_user, "role", "collaborator")
+        if role not in ("faculty_admin", "collaborator"):
+            raise ForbiddenException(
+                message="Bạn không có quyền tải tập tin lên hệ thống"
+            )
+
+        if role == "faculty_admin" and not getattr(current_user, "allowed_department_ids", None):
+            raise ForbiddenException(message="Tài khoản Khoa không có đơn vị đang hoạt động")
+
+        normalized_type = normalize_content_type(content_type)
+        if role == "collaborator" and normalized_type not in COLLABORATOR_ALLOWED_MEDIA_TYPES:
+            raise ForbiddenException(
+                message="Cộng tác viên chỉ được phép tải lên hình ảnh, âm thanh, video hoặc PDF phục vụ bài viết"
+            )
+
+    async def user_uploaded_media(
+        self, db: AsyncSession, media_id: uuid.UUID, user_id: uuid.UUID
+    ) -> bool:
+        from app.modules.audit.models import AuditLog
+
+        uploaded = select(AuditLog.id).where(
+            AuditLog.actor_id == user_id,
+            AuditLog.target_id == media_id,
+            AuditLog.target_type == "media",
+            AuditLog.action == "MEDIA_UPLOADED",
+        )
+        return bool(await db.scalar(select(uploaded.exists())))
+
+    async def validate_avatar(
+        self, db: AsyncSession, media_id: uuid.UUID, user_id: uuid.UUID, is_admin: bool
+    ) -> None:
+        item = await self._get_item_or_raise(db, media_id)
+        if not is_admin and not await self.user_uploaded_media(db, media_id, user_id):
+            raise ForbiddenException(message="Bạn chỉ được dùng ảnh đã tải lên làm ảnh đại diện")
+        if item.is_folder or not item.object_key or not (item.mime_type or "").startswith("image/"):
+            raise BadRequestException(message="Ảnh đại diện phải là tệp hình ảnh")
+
+    async def ensure_user_can_access_media(
+        self,
+        db: AsyncSession,
+        media_id: uuid.UUID,
+        current_user: Any,
+    ) -> MediaItem:
+        """
+        Kiểm tra quyền đọc/tải tài nguyên media qua admin router:
+        - Admin / Super Admin: toàn quyền.
+        - Cộng tác viên: chỉ ảnh đại diện cá nhân hoặc media do chính mình tải lên.
+        - Tài khoản Khoa: chỉ ảnh đại diện cá nhân hoặc media gắn với bài viết / đơn vị / giảng viên / album / CTĐT thuộc allowed_department_ids.
+        """
+        item = await self._get_item_or_raise(db, media_id)
+        if getattr(current_user, "is_admin", False):
+            return item
+
+        if item.is_folder or not item.object_key:
+            raise ForbiddenException(
+                message="Bạn không có quyền truy cập tài nguyên thư viện này"
+            )
+
+        from app.modules.article.models import Article, ArticleTranslation
+        from app.modules.auth.models import User
+
+        user_id = getattr(current_user, "id", None)
+        if user_id is not None:
+            own_avatar = (
+                await db.execute(
+                    select(User.id).where(
+                        User.id == user_id,
+                        User.avatar_id == item.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if own_avatar is not None:
+                return item
+
+        role = getattr(current_user, "role", "collaborator")
+        if role == "collaborator":
+            if user_id is not None and await self.user_uploaded_media(db, item.id, user_id):
+                return item
+            raise ForbiddenException(
+                message="Cộng tác viên chỉ được đọc media do chính mình tải lên"
+            )
+
+        obj_key = item.object_key
+        translation_match = exists(
+            select(ArticleTranslation.id).where(
+                ArticleTranslation.article_id == Article.id,
+                or_(
+                    ArticleTranslation.og_image.contains(obj_key),
+                    ArticleTranslation.content.contains(obj_key),
+                ),
+            )
+        )
+        article_media_cond = or_(
+            Article.thumbnail_object_key == obj_key,
+            Article.cover_object_key == obj_key,
+            translation_match,
+        )
+
+        if role == "faculty_admin":
+            allowed = set(getattr(current_user, "allowed_department_ids", None) or [])
+            if not allowed:
+                raise ForbiddenException(
+                    message="Bạn không có quyền truy cập tài nguyên media ngoài phạm vi Khoa"
+                )
+
+            faculty_article = (
+                await db.execute(
+                    select(Article.id)
+                    .where(
+                        Article.deleted_at.is_(None),
+                        Article.department_id.in_(allowed),
+                        article_media_cond,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if faculty_article is not None:
+                return item
+
+            from app.modules.department.models import Department
+            from app.modules.gallery.models import (
+                DepartmentGallery,
+                DepartmentGalleryItem,
+            )
+            from app.modules.program.models import (
+                Program,
+                ProgramDocument,
+                ProgramVersion,
+            )
+            from app.modules.staff.models import Staff
+
+            dept_match = (
+                await db.execute(
+                    select(Department.id)
+                    .where(
+                        Department.deleted_at.is_(None),
+                        Department.id.in_(allowed),
+                        or_(
+                            Department.thumbnail_object_key == obj_key,
+                            Department.logo_object_key == obj_key,
+                            Department.banner_object_key == obj_key,
+                        ),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if dept_match is not None:
+                return item
+
+            staff_match = (
+                await db.execute(
+                    select(Staff.id)
+                    .where(
+                        Staff.deleted_at.is_(None),
+                        Staff.department_id.in_(allowed),
+                        Staff.avatar_object_key == obj_key,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if staff_match is not None:
+                return item
+
+            gallery_match = (
+                await db.execute(
+                    select(DepartmentGallery.id)
+                    .where(
+                        DepartmentGallery.deleted_at.is_(None),
+                        DepartmentGallery.department_id.in_(allowed),
+                        or_(
+                            DepartmentGallery.cover_object_key == obj_key,
+                            exists(
+                                select(DepartmentGalleryItem.id).where(
+                                    DepartmentGalleryItem.gallery_id == DepartmentGallery.id,
+                                    DepartmentGalleryItem.media_item_id == item.id,
+                                )
+                            ),
+                        ),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if gallery_match is not None:
+                return item
+
+            program_match = (
+                await db.execute(
+                    select(Program.id)
+                    .where(
+                        Program.deleted_at.is_(None),
+                        Program.department_id.in_(allowed),
+                        or_(
+                            Program.thumbnail_object_key == obj_key,
+                            exists(
+                                select(ProgramDocument.id)
+                                .join(
+                                    ProgramVersion,
+                                    ProgramDocument.version_id == ProgramVersion.id,
+                                )
+                                .where(
+                                    ProgramVersion.program_id == Program.id,
+                                    ProgramDocument.object_key == obj_key,
+                                )
+                            ),
+                        ),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if program_match is not None:
+                return item
+
+        raise ForbiddenException(
+            message="Bạn không có quyền truy cập tài nguyên media ngoài phạm vi cho phép"
+        )
 
     # ─── Internal Helpers ─────────────────────────────────────────────────────
 

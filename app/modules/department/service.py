@@ -86,6 +86,7 @@ class DepartmentService:
         search: Optional[str] = None,
         is_active: Optional[bool] = None,
         unit_type: Optional[str] = None,
+        allowed_department_ids: Optional[set[uuid.UUID]] = None,
         sort_by: str = "sort_order",
         order: str = "asc",
         page: int = 1,
@@ -94,6 +95,11 @@ class DepartmentService:
     ) -> Tuple[list[Department], int]:
         # Xây dựng query cơ bản
         stmt = select(Department).where(Department.deleted_at.is_(None))
+
+        if allowed_department_ids is not None:
+            if not allowed_department_ids:
+                return [], 0
+            stmt = stmt.where(Department.id.in_(allowed_department_ids))
 
         if is_active is not None:
             stmt = stmt.where(Department.is_active == is_active)
@@ -456,10 +462,19 @@ class DepartmentService:
         )
         await db.flush()
 
-    async def get_stats(self, db: AsyncSession) -> dict:
+    async def get_stats(
+        self,
+        db: AsyncSession,
+        allowed_department_ids: Optional[set[uuid.UUID]] = None,
+    ) -> dict:
         from sqlalchemy import func
-        dept_total = (await db.execute(select(func.count(Department.id)).where(Department.deleted_at.is_(None)))).scalar() or 0
-        dept_active = (await db.execute(select(func.count(Department.id)).where(Department.deleted_at.is_(None), Department.is_active == True))).scalar() or 0
+        base_cond = [Department.deleted_at.is_(None)]
+        if allowed_department_ids is not None:
+            if not allowed_department_ids:
+                return {"total": 0, "active": 0, "inactive": 0}
+            base_cond.append(Department.id.in_(allowed_department_ids))
+        dept_total = (await db.execute(select(func.count(Department.id)).where(*base_cond))).scalar() or 0
+        dept_active = (await db.execute(select(func.count(Department.id)).where(*base_cond, Department.is_active == True))).scalar() or 0
         dept_inactive = dept_total - dept_active
         return {
             "total": dept_total,

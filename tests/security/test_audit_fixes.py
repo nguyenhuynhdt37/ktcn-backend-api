@@ -266,12 +266,12 @@ async def test_global_search_runs_sequentially_and_hides_user_email_for_non_admi
 
     assert resp.status_code == 200
     data = resp.json()
-    assert len(data["users"]) == 1
-    assert data["users"][0]["email"] is None
+    assert data["users"] == []
+    assert data["staff"] == []
     user_queries = [s for s in captured_sql if "FROM users" in s]
-    assert user_queries and "users.email" not in user_queries[0].split("WHERE")[1]
+    assert user_queries == []
     article_queries = [s for s in captured_sql if "FROM articles" in s]
-    assert article_queries and "is_draft" in article_queries[0]
+    assert article_queries and "author_id" in article_queries[0]
 
 
 @pytest.mark.asyncio

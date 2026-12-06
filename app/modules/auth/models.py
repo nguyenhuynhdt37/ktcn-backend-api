@@ -1,11 +1,14 @@
 import uuid
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.common.models.base import BaseModel
 from app.modules.media.models import MediaItem
+
+
+USER_ROLES = ("super_admin", "admin", "faculty_admin", "collaborator")
 
 
 class User(BaseModel):
@@ -13,6 +16,14 @@ class User(BaseModel):
     Primary user entity containing credentials, logs, and state parameters.
     """
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('super_admin', 'admin', 'faculty_admin', 'collaborator')",
+            name="chk_users_role",
+        ),
+        Index("idx_users_role", "role"),
+        Index("idx_users_department_id", "department_id"),
+    )
 
     username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
@@ -22,6 +33,17 @@ class User(BaseModel):
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(30), default="collaborator", server_default="collaborator", nullable=False
+    )
+    department_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey(
+            "departments.id",
+            ondelete="SET NULL",
+            name="fk_users_department_id_departments",
+        ),
+        nullable=True,
+    )
     last_login: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True)

@@ -42,8 +42,15 @@ async def admin_credentials() -> tuple[str, str]:
                 password_hash=hash_password("password"),
                 full_name="Admin API Test",
                 is_active=True,
+                is_admin=True,
+                role="admin",
             )
             db_session.add(user)
+            await db_session.commit()
+        elif not user.is_admin or user.role not in ("admin", "super_admin"):
+            user.is_admin = True
+            user.role = "admin"
+            user.is_active = True
             await db_session.commit()
             
     yield "admin_api_test", "password"

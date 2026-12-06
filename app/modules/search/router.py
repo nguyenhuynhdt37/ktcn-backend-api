@@ -46,7 +46,17 @@ async def _search_articles(
             ArticleTranslation.title.ilike(f"%{keyword}%"),
         )
     )
-    if not current_user.is_admin:
+    if current_user.role == "collaborator":
+        stmt = stmt.where(Article.author_id == current_user.id)
+    elif current_user.role == "faculty_admin":
+        allowed = list(current_user.allowed_department_ids or [])
+        if not allowed:
+            return []
+        stmt = stmt.where(
+            Article.department_id.in_(allowed),
+            Article.is_draft.is_(False) | (Article.author_id == current_user.id),
+        )
+    elif not current_user.is_admin:
         stmt = stmt.where(
             Article.is_draft.is_(False) | (Article.author_id == current_user.id)
         )
@@ -142,7 +152,9 @@ async def _search_tags(db: AsyncSession, keyword: str, limit: int) -> list[dict]
     ]
 
 
-async def _search_staff(db: AsyncSession, keyword: str, limit: int) -> list[dict]:
+async def _search_staff(
+    db: AsyncSession, keyword: str, limit: int, allowed_department_ids: list | None = None
+) -> list[dict]:
     """Tìm nhân sự theo full_name, email."""
     stmt = (
         select(Staff.id, Staff.full_name, Staff.email, Staff.slug)
@@ -153,9 +165,12 @@ async def _search_staff(db: AsyncSession, keyword: str, limit: int) -> list[dict
                 | Staff.email.ilike(f"%{keyword}%")
             ),
         )
-        .order_by(Staff.sort_order)
-        .limit(limit)
     )
+    if allowed_department_ids is not None:
+        if not allowed_department_ids:
+            return []
+        stmt = stmt.where(Staff.department_id.in_(allowed_department_ids))
+    stmt = stmt.order_by(Staff.sort_order).limit(limit)
     result = await db.execute(stmt)
     return [
         {"id": str(r.id), "full_name": r.full_name, "email": r.email, "slug": r.slug}
@@ -179,12 +194,21 @@ async def global_search(
 
     # SQLAlchemy AsyncSession không hỗ trợ chạy query song song trên 1 connection
     articles = await _search_articles(db, keyword, limit, current_user)
-    users = await _search_users(
-        db, keyword, limit, include_email=bool(current_user.is_admin)
+    users = (
+        await _search_users(db, keyword, limit, include_email=True)
+        if current_user.is_admin
+        else []
     )
     categories = await _search_categories(db, keyword, limit)
     tags = await _search_tags(db, keyword, limit)
-    staff = await _search_staff(db, keyword, limit)
+    if current_user.is_admin:
+        staff = await _search_staff(db, keyword, limit, allowed_department_ids=None)
+    elif current_user.role == "faculty_admin":
+        staff = await _search_staff(
+            db, keyword, limit, allowed_department_ids=list(current_user.allowed_department_ids or [])
+        )
+    else:
+        staff = []
 
     return {
         "articles": articles,

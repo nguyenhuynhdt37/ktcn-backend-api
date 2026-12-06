@@ -1,8 +1,19 @@
-from typing import Any
+import re
+from datetime import date
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.modules.setting.footer_builder import FooterBuilder, safe_builder_url
+
+HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+ThemePreset = Literal[
+    "red", "wine", "copper", "vinh", "green", "charcoal", "custom"
+]
+SpecialEffectMode = Literal["off", "manual", "scheduled"]
+SpecialEffectType = Literal["tet", "noel", "teachers_day", "celebration"]
+SpecialEffectIntensity = Literal["subtle", "normal"]
 
 
 def _validate_safe_url(value: str | None, *, allow_empty: bool = False) -> str:
@@ -164,8 +175,59 @@ def default_home_shortcuts() -> list[HomeShortcutItem]:
     ]
 
 
+class SpecialEffectConfig(BaseModel):
+    """Cấu hình hiệu ứng ngày lễ / sự kiện đặc biệt trên trang công khai."""
+
+    mode: SpecialEffectMode = "off"
+    auto_holiday: bool = False
+    effect_type: SpecialEffectType = "tet"
+    intensity: SpecialEffectIntensity = "subtle"
+    home_only: bool = False
+    show_greeting_banner: bool = True
+    greeting_title_vi: str = Field(default="", max_length=200)
+    greeting_title_en: str = Field(default="", max_length=200)
+    greeting_message_vi: str = Field(default="", max_length=500)
+    greeting_message_en: str = Field(default="", max_length=500)
+    start_date: str | None = Field(default=None, max_length=10)
+    end_date: str | None = Field(default=None, max_length=10)
+
+    @field_validator(
+        "greeting_title_vi",
+        "greeting_title_en",
+        "greeting_message_vi",
+        "greeting_message_en",
+        mode="before",
+    )
+    @classmethod
+    def strip_greeting_text(cls, v: Any) -> str:
+        return str(v or "").strip()
+
+    @field_validator("start_date", "end_date", mode="before")
+    @classmethod
+    def validate_iso_date(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        if not cleaned:
+            return None
+        try:
+            parsed = date.fromisoformat(cleaned)
+        except ValueError as err:
+            raise ValueError("Ngày phải theo định dạng YYYY-MM-DD hợp lệ") from err
+        return parsed.isoformat()
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "SpecialEffectConfig":
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("Ngày kết thúc (end_date) phải lớn hơn hoặc bằng ngày bắt đầu (start_date)")
+        return self
+
+
 class SiteSettingsPayload(BaseModel):
     footer_builder: FooterBuilder | None = None
+    theme_preset: ThemePreset = "red"
+    custom_theme_color: str = Field(default="#860012", max_length=7)
+    special_effect: SpecialEffectConfig = Field(default_factory=SpecialEffectConfig)
     header_logo_width: int = Field(default=320, ge=80, le=600)
     header_logo_height: int = Field(default=56, ge=24, le=120)
     header_logo_object_key: str | None = Field(default=None, max_length=512)
@@ -227,6 +289,18 @@ class SiteSettingsPayload(BaseModel):
     home_shortcuts: list[HomeShortcutItem] = Field(
         default_factory=default_home_shortcuts, max_length=12
     )
+
+    @field_validator("custom_theme_color", mode="before")
+    @classmethod
+    def validate_custom_theme_color(cls, v: Any) -> str:
+        if v is None:
+            return "#860012"
+        cleaned = str(v).strip()
+        if not cleaned:
+            return "#860012"
+        if not HEX_COLOR_RE.fullmatch(cleaned):
+            raise ValueError("Mã màu HEX phải có định dạng #RRGGBB hợp lệ")
+        return cleaned.lower()
 
     @field_validator(
         "header_logo_object_key",

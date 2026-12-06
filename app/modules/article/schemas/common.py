@@ -169,6 +169,9 @@ def build_article_resolved_before_validation(data: Any) -> Any:
     db_dict = {
         "id": safe_getattr(data, "id", None),
         "category_id": safe_getattr(data, "category_id", None),
+        "department_id": safe_getattr(data, "department_id", None),
+        "program_id": safe_getattr(data, "program_id", None),
+        "article_type": safe_getattr(data, "article_type", "news"),
         "author_id": safe_getattr(data, "author_id", None),
         "status": safe_getattr(data, "status", ArticleStatus.DRAFT),
         "is_draft": safe_getattr(data, "is_draft", True),
