@@ -193,7 +193,12 @@ class ArticleService:
             return True
         if cls._is_faculty_admin(current_user):
             allowed = cls._faculty_allowed_ids(current_user)
-            return article.department_id is not None and article.department_id in allowed
+            return (
+                article.department_id is not None
+                and article.department_id in allowed
+                # Department scope does not grant access to another author's private draft.
+                and (not article.is_draft or article.author_id == current_user.id)
+            )
         return article.author_id == current_user.id
 
     @classmethod
@@ -1261,8 +1266,6 @@ class ArticleService:
 
         # Phân quyền đọc chi tiết bài viết trong Admin CMS
         self._ensure_owner_or_admin(article, current_user)
-        if article.is_draft and article.author_id != current_user.id and not self._is_admin_user(current_user):
-            raise ForbiddenException(message="Quyền truy cập bị từ chối. Bạn không được quyền xem bản nháp của tác giả khác.")
 
         # Apply translation phẳng
         self._apply_translation(article, lang=lang)
