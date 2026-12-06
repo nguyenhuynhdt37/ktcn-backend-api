@@ -214,10 +214,16 @@ class SpecialEffectConfig(BaseModel):
             parsed = date.fromisoformat(cleaned)
         except ValueError as err:
             raise ValueError("Ngày phải theo định dạng YYYY-MM-DD hợp lệ") from err
+        if parsed.isoformat() != cleaned:
+            raise ValueError("Ngày phải theo định dạng YYYY-MM-DD hợp lệ")
         return parsed.isoformat()
 
     @model_validator(mode="after")
     def validate_date_range(self) -> "SpecialEffectConfig":
+        if self.mode == "scheduled" and not (
+            self.auto_holiday or self.start_date or self.end_date
+        ):
+            raise ValueError("Chọn khoảng ngày hoặc bật tự nhận diện ngày lễ")
         if self.start_date and self.end_date and self.end_date < self.start_date:
             raise ValueError("Ngày kết thúc (end_date) phải lớn hơn hoặc bằng ngày bắt đầu (start_date)")
         return self
