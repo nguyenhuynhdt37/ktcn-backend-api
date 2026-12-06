@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.modules.setting.footer_builder import FooterBuilder, safe_builder_url
 
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+MEDIA_OBJECT_KEY_RE = re.compile(r"[A-Za-z0-9._/-]+")
 
 ThemePreset = Literal[
     "red", "wine", "copper", "vinh", "green", "charcoal", "custom"
@@ -188,8 +189,45 @@ class SpecialEffectConfig(BaseModel):
     greeting_title_en: str = Field(default="", max_length=200)
     greeting_message_vi: str = Field(default="", max_length=500)
     greeting_message_en: str = Field(default="", max_length=500)
+    logo_decorations: dict[SpecialEffectType, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Optional logo-corner decoration per theme. Values are raw uploaded media "
+            "object keys (at most 512 characters), never URLs. Null clears a custom image."
+        ),
+    )
     start_date: str | None = Field(default=None, max_length=10)
     end_date: str | None = Field(default=None, max_length=10)
+
+    @field_validator("logo_decorations")
+    @classmethod
+    def validate_logo_decorations(
+        cls, values: dict[SpecialEffectType, str | None]
+    ) -> dict[SpecialEffectType, str | None]:
+        normalized: dict[SpecialEffectType, str | None] = {}
+        for theme, value in values.items():
+            if value is None:
+                normalized[theme] = None
+                continue
+            # Validate raw input before trimming so controls cannot be normalized away.
+            if re.search(r"[\x00-\x1f\x7f]", value):
+                raise ValueError("Decoration image keys cannot contain control characters")
+            key = value.strip()
+            if not key:
+                normalized[theme] = None
+                continue
+            # Uploads produce files/<uuid hex>; allow safe raw keys, never URLs or CSS.
+            if (
+                len(key) > 512
+                or not MEDIA_OBJECT_KEY_RE.fullmatch(key)
+                or key.startswith("/")
+                or any(segment in ("", ".", "..") for segment in key.split("/"))
+            ):
+                raise ValueError(
+                    "Decoration images require a safe media object key of at most 512 characters"
+                )
+            normalized[theme] = key
+        return normalized
 
     @field_validator(
         "greeting_title_vi",

@@ -64,6 +64,19 @@ class SettingService:
                 ):
                     data_dict[preserved_field] = setting.value[preserved_field]
 
+            # Older clients send the full holiday config without decoration support.
+            # Omission preserves existing images; an explicit map (including {}) replaces it.
+            stored_effect = setting.value.get("special_effect")
+            if (
+                "special_effect" in payload.model_fields_set
+                and "logo_decorations" not in payload.special_effect.model_fields_set
+                and isinstance(stored_effect, dict)
+                and "logo_decorations" in stored_effect
+            ):
+                data_dict["special_effect"]["logo_decorations"] = stored_effect[
+                    "logo_decorations"
+                ]
+
         final_payload = SiteSettingsPayload.model_validate(data_dict)
         final_dict = final_payload.model_dump(mode="json")
 
