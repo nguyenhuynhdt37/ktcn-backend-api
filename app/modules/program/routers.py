@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.exceptions import ForbiddenException
 from app.modules.auth.dependencies import (
     ensure_department_in_scope,
     get_allowed_department_ids,
@@ -29,6 +30,14 @@ from app.modules.program.service import program_service
 
 admin_router = APIRouter()
 portal_router = APIRouter()
+
+
+async def require_program_management(
+    current_user: UserResponse = Depends(require_faculty_or_admin),
+) -> UserResponse:
+    if not current_user.is_admin and not current_user.can_manage_programs:
+        raise ForbiddenException(message="Tài khoản Khoa chưa được cấp quyền quản lý chương trình đào tạo.")
+    return current_user
 
 
 def response(item):
@@ -229,13 +238,16 @@ async def list_admin(
     )
     if department_id is not None and allowed_ids is not None:
         ensure_department_in_scope(department_id, allowed_ids)
+    can_manage = current_user.is_admin or (
+        current_user.role == "faculty_admin" and current_user.can_manage_programs
+    )
     items, total = await program_service.list(
         db,
         department_id=department_id,
         allowed_department_ids=allowed_ids,
         degree_level=degree_level,
         search=search,
-        published_only=current_user.role == "collaborator",
+        published_only=not can_manage,
         page=page,
         page_size=page_size,
     )
@@ -251,7 +263,7 @@ async def list_admin(
 @admin_router.post("", response_model=ProgramResponse, status_code=201)
 async def create(
     payload: ProgramCreate,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
     allowed_ids = await get_allowed_department_ids(db, current_user)
@@ -268,7 +280,7 @@ async def create(
 @admin_router.get("/{program_id}", response_model=ProgramResponse)
 async def get(
     program_id: uuid.UUID,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
     allowed_ids = await get_allowed_department_ids(db, current_user)
@@ -285,7 +297,7 @@ async def get(
 async def update(
     program_id: uuid.UUID,
     payload: ProgramUpdate,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
     allowed_ids = await get_allowed_department_ids(db, current_user)
@@ -321,7 +333,7 @@ async def delete(
 )
 async def get_academic_profile(
     program_id: uuid.UUID,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
     allowed_ids = await get_allowed_department_ids(db, current_user)
@@ -340,7 +352,7 @@ async def get_academic_profile(
 async def replace_academic_profile(
     program_id: uuid.UUID,
     payload: ProgramAcademicProfileInput,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
     allowed_ids = await get_allowed_department_ids(db, current_user)

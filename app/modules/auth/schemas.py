@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.modules.media.schemas import MediaItemResponse
 
 UserRole = Literal["super_admin", "admin", "faculty_admin", "collaborator"]
+FacultyPermission = Literal["article", "department", "staff", "gallery"]
 
 
 def _extract_department_name(dept: Any) -> str | None:
@@ -81,6 +82,9 @@ class UserResponse(BaseModel):
     department_id: uuid.UUID | None = None
     department_name: str | None = None
     allowed_department_ids: list[uuid.UUID] = []
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
 
     @model_validator(mode="after")
     def sync_role_fields(self) -> "UserResponse":
@@ -248,6 +252,9 @@ class UserCreate(BaseModel):
     is_admin: bool = Field(default=False, description="Quyền quản trị viên")
     role: UserRole | None = Field(default=None, description="Vai trò người dùng")
     department_id: uuid.UUID | None = Field(default=None, description="ID Khoa/Đơn vị trực thuộc")
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
 
     @model_validator(mode="after")
     def normalize_and_validate_role(self) -> "UserCreate":
@@ -272,6 +279,9 @@ class UserUpdate(BaseModel):
     is_admin: bool | None = Field(default=None, description="Quyền quản trị viên")
     role: UserRole | None = Field(default=None, description="Vai trò người dùng")
     department_id: uuid.UUID | None = Field(default=None, description="ID Khoa/Đơn vị trực thuộc")
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
     password: str | None = Field(default=None, min_length=6, max_length=100, description="Mật khẩu mới (nếu cấp lại)")
 
 
@@ -293,6 +303,9 @@ class UserDetailResponse(BaseModel):
     roles: list[str] = []
     department_id: uuid.UUID | None = None
     department_name: str | None = None
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
     is_active: bool
     is_admin: bool
     created_at: datetime
@@ -363,6 +376,9 @@ class UserDetailResponse(BaseModel):
             "roles": [role],
             "department_id": getattr(data, "department_id", None),
             "department_name": dept_name,
+            "can_manage_programs": getattr(data, "can_manage_programs", True),
+            "article_category_ids": getattr(data, "article_category_ids", None),
+            "faculty_permissions": getattr(data, "faculty_permissions", None),
             "is_active": data.is_active,
             "is_admin": role in ("super_admin", "admin"),
             "created_at": data.created_at,

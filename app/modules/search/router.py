@@ -10,7 +10,7 @@ from app.core.database import get_db
 
 # Models
 from app.modules.article.models import Article, ArticleTranslation
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import get_current_user, has_faculty_permission
 from app.modules.auth.models import User
 from app.modules.auth.schemas import UserResponse
 from app.modules.category.models import Category
@@ -193,7 +193,11 @@ async def global_search(
         return {"articles": [], "users": [], "categories": [], "tags": [], "staff": []}
 
     # SQLAlchemy AsyncSession không hỗ trợ chạy query song song trên 1 connection
-    articles = await _search_articles(db, keyword, limit, current_user)
+    articles = (
+        await _search_articles(db, keyword, limit, current_user)
+        if has_faculty_permission(current_user, "article")
+        else []
+    )
     users = (
         await _search_users(db, keyword, limit, include_email=True)
         if current_user.is_admin
@@ -203,7 +207,7 @@ async def global_search(
     tags = await _search_tags(db, keyword, limit)
     if current_user.is_admin:
         staff = await _search_staff(db, keyword, limit, allowed_department_ids=None)
-    elif current_user.role == "faculty_admin":
+    elif current_user.role == "faculty_admin" and has_faculty_permission(current_user, "staff"):
         staff = await _search_staff(
             db, keyword, limit, allowed_department_ids=list(current_user.allowed_department_ids or [])
         )

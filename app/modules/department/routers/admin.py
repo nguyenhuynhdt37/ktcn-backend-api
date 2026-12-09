@@ -11,7 +11,7 @@ from app.modules.auth.dependencies import (
     get_allowed_department_ids,
     get_current_user,
     require_admin,
-    require_faculty_or_admin,
+    require_faculty_permission,
 )
 from app.modules.auth.schemas import UserResponse
 from app.modules.department.schemas import (
@@ -26,6 +26,7 @@ from app.modules.article.schemas.admin import ArticleSEOAnalyzeResponse
 from app.modules.department.service import department_service
 
 admin_router = APIRouter()
+require_department_management = require_faculty_permission("department")
 
 
 @admin_router.get("", response_model=DepartmentPaginationResponse)
@@ -90,7 +91,7 @@ async def create_department_admin(
 
 @admin_router.get("/stats", response_model=DepartmentStatsResponse)
 async def get_department_stats(
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_department_management),
     db: AsyncSession = Depends(get_db),
 ) -> DepartmentStatsResponse:
     """
@@ -159,7 +160,7 @@ async def get_staffs_to_delete(
 @admin_router.get("/{department_id}", response_model=AdminDepartmentResponse)
 async def get_department_admin(
     department_id: uuid.UUID,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_department_management),
     db: AsyncSession = Depends(get_db),
 ) -> AdminDepartmentResponse:
     """
@@ -179,7 +180,7 @@ async def update_department_admin(
     request: Request,
     department_id: uuid.UUID,
     payload: DepartmentUpdate,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_department_management),
     db: AsyncSession = Depends(get_db),
 ) -> AdminDepartmentResponse:
     """
@@ -258,7 +259,7 @@ async def delete_department_admin(
 async def analyze_department_seo(
     department_id: uuid.UUID,
     payload: DepartmentSEOAnalyzeRequest,
-    current_user: UserResponse = Depends(require_faculty_or_admin),
+    current_user: UserResponse = Depends(require_department_management),
     db: AsyncSession = Depends(get_db)
 ) -> ArticleSEOAnalyzeResponse:
     """

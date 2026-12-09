@@ -9,6 +9,7 @@ from app.modules.auth.dependencies import (
     ensure_department_in_scope,
     get_allowed_department_ids,
     require_faculty_or_admin,
+    require_faculty_permission,
 )
 from app.modules.auth.schemas import UserResponse
 from app.modules.staff.schemas import (
@@ -21,7 +22,7 @@ from app.modules.staff.schemas import (
 )
 from app.modules.staff.service import staff_service
 
-admin_router = APIRouter(dependencies=[Depends(require_faculty_or_admin)])
+admin_router = APIRouter(dependencies=[Depends(require_faculty_permission("staff"))])
 
 
 @admin_router.get("", response_model=StaffPaginationResponse)

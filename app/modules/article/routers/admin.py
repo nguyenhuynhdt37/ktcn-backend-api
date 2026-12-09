@@ -26,10 +26,10 @@ from app.modules.article.schemas import (
     SlugCheckResponse,
 )
 from app.modules.article.service import article_service
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import get_current_user, require_article_access
 from app.modules.auth.schemas import UserResponse
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_article_access)])
 
 
 class AdminArticlePaginationResponse(AdminArticleResponse.__base__ or object):

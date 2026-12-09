@@ -22,6 +22,7 @@ from app.modules.setting.footer_builder import (
 )
 
 ChromeSlot = Literal["header", "footer"]
+ChromeFont = Literal["inter", "manrope", "jetbrains_mono"]
 RowKind = Literal["topbar", "brandbar", "navbar", "columns", "bottom"]
 BlockType = Literal[
     "brand",
@@ -30,6 +31,7 @@ BlockType = Literal[
     "navigation",
     "search",
     "language_switcher",
+    "admin_login",
     "contact",
     "link",
     "links",
@@ -42,7 +44,7 @@ BlockType = Literal[
     "spacer",
 ]
 ALLOWED_BLOCKS: dict[str, set[str]] = {
-    "topbar": {"contact", "link", "language_switcher", "text", "button", "social"},
+    "topbar": {"contact", "link", "language_switcher", "text", "button", "social", "admin_login"},
     "brandbar": {
         "brand",
         "logo",
@@ -161,8 +163,12 @@ class ChromeBlock(ChromeModel):
     show_contact_link: bool = True
     align: Literal["left", "center", "right"] | None = None
     color: Color | None = None
+    university_color: Color | None = None
+    university_font_size: int | None = Field(default=None, ge=10, le=48)
+    university_font_family: ChromeFont | None = None
     background: Color | None = None
     font_size: int | None = Field(default=None, ge=10, le=48)
+    font_family: ChromeFont | None = None
     spacing: int | None = Field(default=None, ge=0, le=64)
     width: int | None = Field(default=None, ge=24, le=600)
     hidden_desktop: bool = False
@@ -247,7 +253,7 @@ class ChromeLayout(ChromeModel):
             raise ValueError("Row, zone and block IDs must be globally unique")
         if len(block_types) > 60:
             raise ValueError("At most 60 blocks are allowed")
-        for singleton in ("navigation", "search", "language_switcher", "brand"):
+        for singleton in ("navigation", "search", "language_switcher", "brand", "admin_login"):
             if block_types.count(singleton) > 1:
                 raise ValueError(f"At most one {singleton} is allowed")
         if len(self.model_dump_json().encode("utf-8")) > 100_000:

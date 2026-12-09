@@ -1,7 +1,18 @@
 import uuid
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    Uuid,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.common.models.base import BaseModel
@@ -44,6 +55,11 @@ class User(BaseModel):
         ),
         nullable=True,
     )
+    can_manage_programs: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+    article_category_ids: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(Uuid()))
+    faculty_permissions: Mapped[list[str] | None] = mapped_column(ARRAY(String(16)))
     last_login: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True)

@@ -29,6 +29,7 @@ from app.modules.auth.schemas import (
     UserSessionResponse,
     UserUpdate,
 )
+from app.modules.category.models import Category
 
 
 def hash_token(token: str) -> str:
@@ -341,6 +342,21 @@ class AuthService:
         total_pages = (total + page_size - 1) // page_size
         return items, total, total_pages
 
+    async def _validate_article_categories(
+        self, db: AsyncSession, category_ids: list[uuid.UUID] | None
+    ) -> list[uuid.UUID] | None:
+        if not category_ids:
+            return category_ids
+        distinct_ids = list(dict.fromkeys(category_ids))
+        available_ids = await db.scalars(
+            select(Category.id).where(
+                Category.id.in_(distinct_ids), Category.deleted_at.is_(None)
+            )
+        )
+        if set(available_ids) != set(distinct_ids):
+            raise BadRequestException("Danh mục được phân quyền không tồn tại hoặc đã bị xóa.")
+        return distinct_ids
+
     async def create_user(self, db: AsyncSession, payload: UserCreate, current_user):
         stmt = select(User).where((User.username == payload.username) | (User.email == payload.email))
         result = await db.execute(stmt)
@@ -359,6 +375,11 @@ class AuthService:
         if target_dept_id is not None:
             await self._validate_department(db, target_dept_id)
 
+        article_category_ids = (
+            await self._validate_article_categories(db, payload.article_category_ids)
+            if target_role == "faculty_admin"
+            else None
+        )
         user = User(
             username=payload.username,
             email=payload.email,
@@ -372,6 +393,9 @@ class AuthService:
             role=target_role,
             is_admin=target_role in ("super_admin", "admin"),
             department_id=target_dept_id,
+            can_manage_programs=payload.can_manage_programs if target_role == "faculty_admin" else True,
+            article_category_ids=article_category_ids,
+            faculty_permissions=payload.faculty_permissions if target_role == "faculty_admin" else None,
         )
         db.add(user)
         await db.commit()
@@ -395,6 +419,9 @@ class AuthService:
             update_data.pop("is_active", None)
             update_data.pop("role", None)
             update_data.pop("department_id", None)
+            update_data.pop("can_manage_programs", None)
+            update_data.pop("article_category_ids", None)
+            update_data.pop("faculty_permissions", None)
         else:
             caller_role = getattr(current_user, "role", "admin")
             current_username = getattr(user, "username", None)
@@ -432,6 +459,19 @@ class AuthService:
             update_data["role"] = target_role
             update_data["is_admin"] = target_role in ("super_admin", "admin")
             update_data["department_id"] = target_dept_id
+            if target_role == "faculty_admin":
+                if "article_category_ids" in update_data:
+                    update_data["article_category_ids"] = await self._validate_article_categories(
+                        db, update_data["article_category_ids"]
+                    )
+            elif current_role == "faculty_admin":
+                update_data["can_manage_programs"] = True
+                update_data["article_category_ids"] = None
+                update_data["faculty_permissions"] = None
+            else:
+                update_data.pop("can_manage_programs", None)
+                update_data.pop("article_category_ids", None)
+                update_data.pop("faculty_permissions", None)
 
         # Xử lý cấp lại mật khẩu: chỉ Admin. Người dùng thường phải đổi qua
         # /admin/profile/password (bắt buộc nhập đúng mật khẩu hiện tại).

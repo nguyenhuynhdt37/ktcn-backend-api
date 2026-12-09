@@ -207,6 +207,27 @@ class ArticleService:
         if not cls._can_access_article(article, current_user):
             raise ForbiddenException(message="Bạn không có quyền thao tác với bài viết của tác giả/đơn vị khác.")
 
+    @classmethod
+    def _can_write_in_category(
+        cls, current_user: Any, category_id: uuid.UUID | None, is_draft: bool
+    ) -> bool:
+        allowed_ids = getattr(current_user, "article_category_ids", None)
+        if not cls._is_faculty_admin(current_user) or allowed_ids is None:
+            return True
+        return is_draft if category_id is None else category_id in allowed_ids
+
+    @classmethod
+    def _ensure_category_write_access(
+        cls, current_user: Any, category_id: uuid.UUID | None, is_draft: bool
+    ) -> None:
+        if not cls._can_write_in_category(current_user, category_id, is_draft):
+            raise ForbiddenException(message="Tài khoản Khoa chưa được cấp quyền viết bài trong danh mục này.")
+
+    @classmethod
+    def _ensure_article_write_access(cls, article: Article, current_user: Any) -> None:
+        cls._ensure_owner_or_admin(article, current_user)
+        cls._ensure_category_write_access(current_user, article.category_id, article.is_draft)
+
     async def _validate_program_link(
         self,
         db: AsyncSession,
@@ -450,7 +471,7 @@ class ArticleService:
         if not article:
             raise NotFoundException(message="Không tìm thấy bài viết hoặc bài viết đã bị xóa.")
 
-        self._ensure_owner_or_admin(article, current_user)
+        self._ensure_article_write_access(article, current_user)
 
         # Idempotent: Nếu đã là ARCHIVED rồi thì không cần làm gì, trả về luôn
         if article.status == ArticleStatus.ARCHIVED:
@@ -523,7 +544,7 @@ class ArticleService:
         if not article:
             raise NotFoundException(message="Không tìm thấy bài viết hoặc bài viết đã bị xóa.")
 
-        self._ensure_owner_or_admin(article, current_user)
+        self._ensure_article_write_access(article, current_user)
 
         # Idempotent: Nếu đã là PUBLISHED rồi thì không cần làm gì, trả về luôn
         if article.status == ArticleStatus.PUBLISHED:
@@ -609,7 +630,9 @@ class ArticleService:
                 continue
 
             # Phân quyền: Chỉ chủ sở hữu bài viết, tài khoản Khoa thuộc phạm vi hoặc admin mới được thực hiện bulk action
-            if not self._can_access_article(article, current_user):
+            if not self._can_access_article(article, current_user) or not self._can_write_in_category(
+                current_user, article.category_id, article.is_draft
+            ):
                 failed_count += 1
                 failed_ids.append(art_id)
                 continue
@@ -816,7 +839,7 @@ class ArticleService:
         if not article:
             raise NotFoundException(message="Không tìm thấy bài viết hoặc bài viết đã bị xóa.")
 
-        self._ensure_owner_or_admin(article, current_user)
+        self._ensure_article_write_access(article, current_user)
         if (
             payload.is_pinned is not None
             and (payload.is_pinned or article.is_pinned)
@@ -890,6 +913,7 @@ class ArticleService:
             if not ref_trans or not ref_trans.content or not ref_trans.content.strip():
                 raise BadRequestException(message="Nội dung bài viết không được để trống khi xuất bản hoặc lên lịch.")
 
+        self._ensure_category_write_access(current_user, category_id, payload.is_draft)
         if category_id:
             cat_stmt = select(Category).where(Category.id == category_id, Category.deleted_at == None)
             cat_res = await db.execute(cat_stmt)
@@ -1318,7 +1342,7 @@ class ArticleService:
         was_published = (article.status == ArticleStatus.PUBLISHED and not article.is_draft)
 
         # 2. Phân quyền chỉnh sửa (Edit Security)
-        self._ensure_owner_or_admin(article, current_user)
+        self._ensure_article_write_access(article, current_user)
         if (
             payload.is_pinned is not None
             and (payload.is_pinned or article.is_pinned)
@@ -1395,6 +1419,7 @@ class ArticleService:
         target_is_draft = payload.is_draft if payload.is_draft is not None else article.is_draft
         target_status = payload.status if payload.status is not None else article.status
         target_category_id = category_id if category_id is not None else article.category_id
+        self._ensure_category_write_access(current_user, target_category_id, target_is_draft)
 
         # Tìm bản dịch tiếng Việt để validate content
         vi_trans_item = None
@@ -1939,7 +1964,7 @@ class ArticleService:
         article = await self.get_article_detail(db, article_id=article_id, current_user=current_user)
 
         # Check quyền xóa: Phải là chủ sở hữu bài viết, tài khoản Khoa thuộc phạm vi hoặc admin
-        self._ensure_owner_or_admin(article, current_user)
+        self._ensure_article_write_access(article, current_user)
 
         article.deleted_at = datetime.now(UTC)
         db.add(article)
@@ -1998,7 +2023,7 @@ class ArticleService:
         if not article:
             raise NotFoundException(message="Không tìm thấy bài viết.")
 
-        self._ensure_owner_or_admin(article, current_user)
+        self._ensure_article_write_access(article, current_user)
 
         if article.deleted_at is not None:
             article.deleted_at = None

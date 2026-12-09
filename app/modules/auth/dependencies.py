@@ -14,6 +14,7 @@ from app.core.exceptions import ForbiddenException, UnauthorizedException
 from app.core.security import decode_access_token
 from app.modules.auth.models import User
 from app.modules.auth.schemas import (
+    FacultyPermission,
     TokenPayload,
     UserResponse,
     _extract_department_name,
@@ -122,6 +123,9 @@ async def _build_user_response(db: AsyncSession, user: User) -> UserResponse:
         department_id=department_id,
         department_name=department_name,
         allowed_department_ids=allowed_department_ids,
+        can_manage_programs=getattr(user, "can_manage_programs", True),
+        article_category_ids=getattr(user, "article_category_ids", None),
+        faculty_permissions=getattr(user, "faculty_permissions", None),
     )
 
 
@@ -260,6 +264,39 @@ async def require_faculty_or_admin(
     raise ForbiddenException(
         message="Thao tác này chỉ dành cho Quản trị viên hoặc Tài khoản Khoa"
     )
+
+
+def has_faculty_permission(
+    user: UserResponse, permission: FacultyPermission
+) -> bool:
+    return (
+        user.is_admin
+        or user.role != "faculty_admin"
+        or user.faculty_permissions is None
+        or permission in user.faculty_permissions
+    )
+
+
+def ensure_faculty_permission(user: UserResponse, permission: FacultyPermission) -> None:
+    if not has_faculty_permission(user, permission):
+        raise ForbiddenException(message="Tài khoản Khoa chưa được cấp quyền cho chức năng này.")
+
+
+def require_faculty_permission(permission: FacultyPermission):
+    async def require_access(
+        user: UserResponse = Depends(require_faculty_or_admin),
+    ) -> UserResponse:
+        ensure_faculty_permission(user, permission)
+        return user
+
+    return require_access
+
+
+async def require_article_access(
+    user: UserResponse = Depends(get_current_user),
+) -> UserResponse:
+    ensure_faculty_permission(user, "article")
+    return user
 
 
 async def get_allowed_department_ids(

@@ -445,6 +445,54 @@ async def test_rbac_faculty_admin_collaborator_and_appearance_flow(
         created_article_ids.append(fac_article_id)
         assert fac_art_res.json()["department_id"] == str(cntt_id)
 
+        faculty_url = f"/api/v1/users/{fac_user_data['id']}"
+        configured = await client.put(
+            faculty_url,
+            headers=admin_headers,
+            json={"can_manage_programs": False, "article_category_ids": []},
+        )
+        assert configured.status_code == 200, configured.text
+        assert configured.json()["can_manage_programs"] is False
+        assert configured.json()["article_category_ids"] == []
+
+        self_update = await client.put(
+            faculty_url,
+            headers=fac_headers,
+            json={"can_manage_programs": True, "article_category_ids": None},
+        )
+        assert self_update.status_code == 200, self_update.text
+        assert self_update.json()["can_manage_programs"] is False
+        assert self_update.json()["article_category_ids"] == []
+
+        assert (
+            await client.put(
+                f"/api/v1/admin/programs/{prog_cntt_id}",
+                headers=fac_headers,
+                json={"code": "no-program-access"},
+            )
+        ).status_code == 403
+        article_url = f"/api/v1/admin/articles/{fac_article_id}"
+        assert (await client.get(article_url, headers=fac_headers)).status_code == 200
+        assert (
+            await client.patch(f"{article_url}/attributes", headers=fac_headers, json={"is_pinned": False})
+        ).status_code == 403
+
+        granted = await client.put(
+            faculty_url,
+            headers=admin_headers,
+            json={"can_manage_programs": True, "article_category_ids": [str(created_cat_id)]},
+        )
+        assert granted.status_code == 200, granted.text
+        refreshed = (await client.get("/api/v1/auth/me", headers=fac_headers)).json()
+        assert refreshed["can_manage_programs"] is True
+        assert refreshed["article_category_ids"] == [str(created_cat_id)]
+        assert (
+            await client.patch(f"{article_url}/attributes", headers=fac_headers, json={"is_pinned": False})
+        ).status_code == 200
+        assert (
+            await client.put(article_url, headers=fac_headers, json={"category_id": str(uuid.uuid4())})
+        ).status_code == 403
+
         # faculty_admin truyền department_id của Khoa Điện -> 403
         fac_art_dien = await client.post(
             "/api/v1/admin/articles",
