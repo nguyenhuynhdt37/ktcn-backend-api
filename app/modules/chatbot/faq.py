@@ -50,8 +50,12 @@ _PHRASES: dict[str, set[str]] = {
 }
 
 _HUMAN_CUES = (
-    "tu van vien", "nguoi that", "nhan vien", "gap nguoi", "lien he voi nguoi",
+    "tu van vien", "nguoi that", "gap nguoi", "lien he voi nguoi",
     "speak to a human", "talk to a human", "human agent", "real person", "customer service",
+)
+# "nhân viên" chỉ tính khi người dùng muốn gặp, không phải khi hỏi về nhân viên.
+_MEET_STAFF = re.compile(
+    r"\b(gap|noi chuyen|tro chuyen|chat|trao doi|ket noi|can|lien he)( \w+){0,3} nhan vien\b|\bnhan vien (tu van|ho tro)\b"
 )
 _ABUSE_TOKENS = {"dm", "dmm", "dcm", "vcl", "vkl", "cc", "fuck", "fck", "shit"}
 _ABUSE_PHRASES = {"do ngu", "bot ngu", "ngu qua", "ngu vay", "stupid bot"}
@@ -73,7 +77,9 @@ def detect_faq(text: str) -> FaqIntent | None:
     stripped = " ".join(stripped_tokens)
     candidates = {folded, stripped} - {""}
 
-    if len(folded) <= 80 and any(cue in folded for cue in _HUMAN_CUES):
+    if len(folded) <= 80 and (
+        any(cue in folded for cue in _HUMAN_CUES) or _MEET_STAFF.search(folded)
+    ):
         return "human"
 
     if (len(tokens) <= 4 and (set(tokens) & _ABUSE_TOKENS)) or folded in _ABUSE_PHRASES:

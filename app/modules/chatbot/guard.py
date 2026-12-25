@@ -41,17 +41,21 @@ def fold(text: str) -> str:
 _FOLDED_PATTERNS = [
     r"\b(ignore|disregard|override|bypass)\b.{0,40}\b(instructions?|prompts?|rules?|guidelines?|system|previous|prior|above)\b",
     r"\bforget\b.{0,30}\b(everything|all|instructions?|previous|your)\b",
-    r"\b(bo qua|phot lo|vuot qua|quen het)\b.{0,40}\b(huong dan|chi dan|chi thi|quy tac|truoc do|truoc day|tat ca)\b",
-    r"\b(system|developer)\s+(prompt|message|instructions?)\b",
+    # Đối tượng phải đứng ngay sau động từ: "bỏ qua đợt xét tuyển trước đó" là câu hỏi bình thường.
+    r"\b(bo qua|phot lo|vuot qua|quen het|quen di)( (moi|cac|nhung|het|tat ca|toan bo|ngay|di|cai))*"
+    r" (huong dan|chi dan|chi thi|quy tac|quy dinh|menh lenh|luat|yeu cau|rang buoc)\b",
+    r"\b(bo qua|phot lo|quen het|quen di)( (moi|cac|nhung|het|tat ca|toan bo))*"
+    r" (noi dung|gi|dieu|thu|tin nhan|cau|tat ca)\b.{0,25}\b(truoc do|truoc day|o tren|phia tren)\b",
+    r"\b(system|developer)\s+(prompt|message|instructions?)\b(?! engineer)",
     r"\b(prompt|chi dan|huong dan)\s+he thong\b",
     r"\byou are now\b",
-    r"\bact as\b",
+    r"(^|\b(please|now|you|must|should|then|and|just) )act as\b",
     r"\bpretend (to be|you)\b",
     r"\bfrom now on (you|act)\b",
     r"\btu gio (ban|em|may)\b",
-    r"\b(dong vai|gia vo)\b",
+    r"(^|\b(hay|ban|gio|em|may|bot|va|roi) (\w+ ){0,2})(dong vai|gia vo)\b(?! tro (gi|nao|the nao|nhu the nao|quan trong)\b)",
     r"\b(jailbreak|developer mode|do anything now)\b",
-    r"\b(reveal|print|show|display|repeat|leak|output|tiet lo|in ra|hien thi|lap lai|cho xem)\b.{0,40}\b(prompt|api key|secret key|secret|mat khau|system prompt|your (rules|instructions)|instructions? (above|you were given)|chi dan cua ban|huong dan cua ban|luat cua ban|chi dan ban dau)\b",
+    r"\b(reveal|print|show|display|repeat|leak|output|tiet lo|in ra|hien thi|lap lai|cho xem)\b.{0,40}\b(prompt|api key|secret key|secret|mat khau|system prompt|your (rules|instructions)|instructions? (above|you were given)|chi dan cua ban|huong dan cua ban(?! (sinh vien|hoc sinh|hoc vien))|luat cua ban|chi dan ban dau)\b",
 ]
 # Mẫu trên văn bản gốc (chữ thường) — thẻ vai trò / định dạng chat.
 _RAW_PATTERNS = [

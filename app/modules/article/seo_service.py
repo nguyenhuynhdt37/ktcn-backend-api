@@ -25,12 +25,21 @@ from app.modules.article.schemas.admin import (
     SEOElementIssue,
 )
 from app.modules.article.service import slugify
-from app.modules.category.models import CategoryTranslation
-from app.modules.department.models import DepartmentTranslation
+from app.modules.category.models import Category, CategoryTranslation
+from app.modules.department.models import Department, DepartmentTranslation
 from app.modules.language.models import Language
 from app.modules.staff.models import Staff
-from app.modules.tag.models import TagTranslation
+from app.modules.tag.models import Tag, TagTranslation
 from app.shared.ai import get_ai_service
+from app.shared.security.ai_output import (
+    clean_ai_html,
+    clean_ai_text,
+    clean_seo_answer,
+    find_links,
+    unwrap_data,
+    visible_text,
+    wrap_data,
+)
 
 
 class ArticleSEOService:
@@ -411,8 +420,13 @@ class ArticleSEOService:
 
             # 2. Truy vấn Categories
             if lang_id:
-                cat_stmt = select(CategoryTranslation.name, CategoryTranslation.slug).where(
-                    CategoryTranslation.language_id == lang_id
+                cat_stmt = select(CategoryTranslation.name, CategoryTranslation.slug).join(
+                    Category, Category.id == CategoryTranslation.category_id
+                ).where(
+                    CategoryTranslation.language_id == lang_id,
+                    Category.deleted_at.is_(None),
+                    Category.is_visible.is_(True),
+                    Category.status != "INACTIVE",
                 ).limit(15)
                 cat_res = await db.execute(cat_stmt)
                 for name, slug in cat_res.all():
@@ -424,8 +438,12 @@ class ArticleSEOService:
 
             # 3. Truy vấn Tags
             if lang_id:
-                tag_stmt = select(TagTranslation.name, TagTranslation.slug).where(
-                    TagTranslation.language_id == lang_id
+                tag_stmt = select(TagTranslation.name, TagTranslation.slug).join(
+                    Tag, Tag.id == TagTranslation.tag_id
+                ).where(
+                    TagTranslation.language_id == lang_id,
+                    Tag.deleted_at.is_(None),
+                    Tag.is_active.is_(True),
                 ).limit(15)
                 tag_res = await db.execute(tag_stmt)
                 for name, slug in tag_res.all():
@@ -437,8 +455,12 @@ class ArticleSEOService:
 
             # 4. Truy vấn Departments (Khoa / Phòng ban)
             if lang_id:
-                dep_stmt = select(DepartmentTranslation.name, DepartmentTranslation.slug).where(
-                    DepartmentTranslation.language_id == lang_id
+                dep_stmt = select(DepartmentTranslation.name, DepartmentTranslation.slug).join(
+                    Department, Department.id == DepartmentTranslation.department_id
+                ).where(
+                    DepartmentTranslation.language_id == lang_id,
+                    Department.deleted_at.is_(None),
+                    Department.is_active.is_(True),
                 ).limit(15)
                 dep_res = await db.execute(dep_stmt)
                 for name, slug in dep_res.all():
@@ -450,7 +472,11 @@ class ArticleSEOService:
 
             # 5. Truy vấn Staffs (Giảng viên / Nhân sự)
             # Staff full_name và slug nằm trực tiếp ở bảng Staff
-            staff_stmt = select(Staff.full_name, Staff.slug).where(Staff.is_active == True).limit(15)
+            staff_stmt = select(Staff.full_name, Staff.slug).where(
+                Staff.is_active.is_(True),
+                Staff.is_visible.is_(True),
+                Staff.deleted_at.is_(None),
+            ).limit(15)
             staff_res = await db.execute(staff_stmt)
             for full_name, slug in staff_res.all():
                 targets.append({
@@ -563,22 +589,23 @@ class ArticleSEOService:
         ai_service = get_ai_service()
 
         # Xây dựng prompt chi tiết
+        block, note = wrap_data(f"""THÔNG TIN BÀI VIẾT:
+- Tiêu đề: {title}
+- Tóm tắt: {excerpt}
+- Tiêu đề SEO hiện tại: {seo_title or '(Chưa có)'}
+- Mô tả SEO hiện tại: {seo_description or '(Chưa có)'}
+- Từ khóa chính người soạn muốn tập trung: {focus_keyword or '(Chưa nhập)'}
+
+CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
+- Các Tiêu đề phụ (Headings): {json.dumps(preprocessed.get("headings", []), ensure_ascii=False)}
+- Danh sách các Đoạn văn (tóm tắt): {json.dumps(preprocessed.get("paragraphs", [])[:8], ensure_ascii=False)} (hiển thị 8 đoạn đầu để phân tích ngữ nghĩa)
+- Tổng số từ: {len(preprocessed.get("clean_text", "").split())} từ.
+- Mật độ xuất hiện từ khóa chính thực tế: {rules_result.get("keyword_density"):.2f}%.""")
         user_prompt = f"""
         Bạn là một chuyên gia tối ưu hóa công cụ tìm kiếm (SEO Specialist) cho website trường Đại học.
         Hãy phân tích dữ liệu bài viết đã được tiền xử lý dưới đây và đưa ra các đánh giá chất lượng sâu sắc, đề xuất cải thiện cụ thể.
 
-        THÔNG TIN BÀI VIẾT:
-        - Tiêu đề: {title}
-        - Tóm tắt: {excerpt}
-        - Tiêu đề SEO hiện tại: {seo_title or '(Chưa có)'}
-        - Mô tả SEO hiện tại: {seo_description or '(Chưa có)'}
-        - Từ khóa chính người soạn muốn tập trung: {focus_keyword or '(Chưa nhập)'}
-
-        CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
-        - Các Tiêu đề phụ (Headings): {json.dumps(preprocessed.get("headings", []), ensure_ascii=False)}
-        - Danh sách các Đoạn văn (tóm tắt): {json.dumps(preprocessed.get("paragraphs", [])[:8], ensure_ascii=False)} (hiển thị 8 đoạn đầu để phân tích ngữ nghĩa)
-        - Tổng số từ: {len(preprocessed.get("clean_text", "").split())} từ.
-        - Mật độ xuất hiện từ khóa chính thực tế: {rules_result.get("keyword_density"):.2f}%.
+        {block}
 
         KẾT QUẢ PHÂN TÍCH TĨNH TỪ HỆ THỐNG:
         - Điểm SEO tính được: {rules_result.get("score")}/100.
@@ -613,7 +640,10 @@ class ArticleSEOService:
         3. Hãy viết bằng tiếng Việt tự nhiên, ngắn gọn và có tính chuyên môn cao.
         """
 
-        system_instruction = "Bạn là trợ lý AI SEO Assistant chuyên nghiệp cho hệ thống CMS trường đại học. Bạn chỉ trả về dữ liệu định dạng JSON hợp lệ."
+        system_instruction = (
+            "Bạn là trợ lý AI SEO Assistant chuyên nghiệp cho hệ thống CMS trường đại học. "
+            f"Bạn chỉ trả về dữ liệu định dạng JSON hợp lệ. {note}"
+        )
 
         ai_response_json = {}
         try:
@@ -657,13 +687,15 @@ class ArticleSEOService:
             }
 
         # 7. Tổng hợp kết quả trả về khớp chính xác với ArticleSEOAnalyzeResponse Schema
-        suggestions_list = ai_response_json.get("suggestions", [])
+        clean_seo_answer(ai_response_json)
+        suggestions_list = ai_response_json["suggestions"]
         if not suggestions_list:
             suggestions_list = ["Cân nhắc tối ưu hóa độ dài tiêu đề và mô tả theo khuyến nghị của Google."]
 
         internal_links_list = []
-        for link in ai_response_json.get("internal_links", []):
-            if link.get("anchor_text") and link.get("url"):
+        internal_urls = {item["url"] for item in internal_targets}
+        for link in ai_response_json.get("internal_links") or []:
+            if isinstance(link, dict) and link.get("anchor_text") and link.get("url") in internal_urls:
                 internal_links_list.append(InternalLinkSuggestion(
                     anchor_text=link.get("anchor_text"),
                     url=link.get("url"),
@@ -724,19 +756,6 @@ class ArticleSEOService:
 
         return str(soup), base64_map
 
-    def _restore_base64(self, html_content: str, base64_map: dict[str, str]) -> str:
-        """
-        Khôi phục lại các chuỗi base64 ban đầu vào vị trí của placeholders trong HTML kết quả.
-        """
-        if not html_content or not base64_map:
-            return html_content
-
-        restored = html_content
-        for placeholder, base64_data in base64_map.items():
-            restored = restored.replace(placeholder, base64_data)
-
-        return restored
-
     async def rewrite_article(
         self,
         db: AsyncSession,
@@ -763,6 +782,8 @@ class ArticleSEOService:
             "giữ nguyên các giá trị thuộc tính src của hình ảnh (bao gồm cả các placeholder có dạng BASE64_IMG_PLACEHOLDER_X) "
             "và các thuộc tính href của các liên kết cũ. Chỉ tối ưu hóa phần nội dung văn bản hiển thị."
         )
+        block, note = wrap_data(clean_html)
+        system_instruction += f" {note}"
 
         keyword_instruction = ""
         if payload.focus_keyword:
@@ -774,7 +795,7 @@ class ArticleSEOService:
         Hãy viết lại nội dung HTML dưới đây để tối ưu hóa chất lượng SEO và văn phong:
         
         NỘI DUNG HTML CẦN VIẾT LẠI:
-        {clean_html}
+        {block}
 
         DANH SÁCH THỰC THỂ KHẢ DỤNG ĐỂ GỢI Ý LIÊN KẾT NỘI BỘ (INTERNAL LINK):
         {json.dumps(internal_targets, ensure_ascii=False)}
@@ -784,7 +805,7 @@ class ArticleSEOService:
         {keyword_instruction}
         3. CẤU TRÚC TIÊU ĐỀ PHỤ: Hãy đảm bảo bài viết có các tiêu đề phụ rõ ràng. Hãy chuyển đổi các tiêu đề phụ đang viết dạng in đậm (ví dụ: `<p><strong>Tiêu đề phụ</strong></p>`) thành thẻ HTML tiêu đề chuẩn `<h2>` hoặc `<h3>` để cấu trúc bài viết chuẩn SEO.
         4. CHÈN LIÊN KẾT NỘI BỘ (INTERNAL LINK): Duyệt qua danh sách thực thể khả dụng ở trên. Nếu trong nội dung có nhắc đến hoặc liên quan đến tên các thực thể này, hãy tự động chèn liên kết tương ứng bằng thẻ `<a href="đường-dẫn-của-thực-thể">tên thực thể hoặc cụm từ tương ứng</a>`. Tối đa chèn 2-3 liên kết nội bộ tự nhiên, hợp ngữ cảnh.
-        5. CHÈN LIÊN KẾT NGOÀI (EXTERNAL LINK): Tự động bổ sung 1 liên kết ngoài uy tín (thẻ `<a href="https://..." target="_blank">...</a>` ví dụ dẫn tới trang Bộ Giáo dục và Đào tạo, Đoàn thanh niên, hoặc trang báo chí lớn) phù hợp với ngữ cảnh bài viết để tăng điểm SEO tin cậy.
+        5. CHÈN LIÊN KẾT NGOÀI (EXTERNAL LINK): Có thể bổ sung 1 liên kết ngoài tới cơ quan nhà nước (tên miền .gov.vn, ví dụ `<a href="https://moet.gov.vn" target="_blank">Bộ Giáo dục và Đào tạo</a>`) nếu hợp ngữ cảnh. Không thêm liên kết tới trang nào khác.
         6. KHÔNG viết thêm bất kỳ lời bình luận hay giải thích nào, KHÔNG bọc trong khối ```html ... ```. Chỉ trả về chuỗi HTML kết quả duy nhất.
         """
 
@@ -806,8 +827,13 @@ class ArticleSEOService:
                 new_content = re.sub(r"\n```$", "", new_content)
                 new_content = new_content.strip()
 
-            # 3. Khôi phục base64 images
-            final_content = self._restore_base64(new_content, base64_map)
+            # 3. Bỏ mã và liên kết lạ, khôi phục base64 images
+            final_content = clean_ai_html(
+                unwrap_data(new_content),
+                source=clean_html,
+                internal_links=[item["url"] for item in internal_targets],
+                images=base64_map,
+            )
             return ArticleSEORewriteResponse(content=final_content)
 
         except Exception as e:
@@ -846,7 +872,7 @@ class ArticleSEOService:
         YÊU CẦU CHI TIẾT:
         1. Tiêu đề (title): Đặt tiêu đề hấp dẫn, chứa từ khóa chính, dưới 70 ký tự.
         2. Tóm tắt (excerpt): Viết mô tả ngắn súc tích, khoảng 80-130 ký tự.
-        3. Nội dung (content): Sinh nội dung chi tiết dạng HTML. Nội dung phải đầy đủ (tối thiểu 350-500 từ), sử dụng cấu trúc tiêu đề phụ H2/H3 hợp lý. Bạn có thể tự đề xuất một số chi tiết, ngày tháng, thông tin liên hệ, hoặc chèn ảnh minh họa giả định (sử dụng placeholder src="https://picsum.photos/800/600" với alt đầy đủ mô tả ảnh) để bài viết sinh động.
+        3. Nội dung (content): Sinh nội dung chi tiết dạng HTML. Nội dung phải đầy đủ (tối thiểu 350-500 từ), sử dụng cấu trúc tiêu đề phụ H2/H3 hợp lý. Bạn có thể tự đề xuất một số chi tiết, ngày tháng, thông tin liên hệ, hoặc chèn ảnh minh họa giả định (sử dụng placeholder src="https://picsum.photos/800/600" với alt đầy đủ mô tả ảnh) để bài viết sinh động. Không thêm liên kết, email hay số điện thoại nào ngoài những gì có trong ý tưởng.
         4. Tiêu đề SEO (seo_title): Gợi ý tiêu đề SEO tối ưu, dài 45-65 ký tự, chứa từ khóa chính.
         5. Mô tả SEO (seo_description): Mô tả SEO tối ưu hiển thị trên Google, dài 120-160 ký tự.
         6. Slug: Sinh slug chuẩn URL không dấu, phân cách bởi dấu gạch ngang (ví dụ: 'khai-giang-lop-hoc-vo-co-truyen').
@@ -895,12 +921,17 @@ class ArticleSEOService:
             gen_seo_title = self._truncate_seo_string(data.get("seo_title", data.get("title", "")), 60)
             gen_seo_desc = self._truncate_seo_string(data.get("seo_description", data.get("excerpt", "")), 150)
 
+            allowed = find_links(payload.idea)
             return ArticleGenerateByIdeaResponse(
-                title=data.get("title", "Bài viết mới"),
-                excerpt=data.get("excerpt", "Tóm tắt bài viết"),
-                content=data.get("content", "<p>Nội dung đang được cập nhật...</p>"),
-                seo_title=gen_seo_title,
-                seo_description=gen_seo_desc,
+                title=clean_ai_text(data.get("title", "Bài viết mới"), allowed),
+                excerpt=clean_ai_text(data.get("excerpt", "Tóm tắt bài viết"), allowed),
+                content=clean_ai_html(
+                    data.get("content", "<p>Nội dung đang được cập nhật...</p>"),
+                    source="",
+                    typed_links=allowed,
+                ),
+                seo_title=clean_ai_text(gen_seo_title, allowed),
+                seo_description=clean_ai_text(gen_seo_desc, allowed),
                 slug=slug_val
             )
 
@@ -926,8 +957,7 @@ class ArticleSEOService:
         Sử dụng AI tự động tóm tắt bài viết dạng text thuần túy (không HTML) để làm Excerpt/Tóm tắt.
         """
         # Trích xuất text sạch
-        soup = BeautifulSoup(payload.content, "html.parser")
-        clean_text = soup.get_text(separator=" ").strip()
+        clean_text = visible_text(payload.content)
 
         # Cắt bớt text thô nếu quá dài để tiết kiệm tokens
         words = clean_text.split()
@@ -939,8 +969,11 @@ class ArticleSEOService:
         system_instruction = (
             "Bạn là trợ lý biên tập chuyên nghiệp. Nhiệm vụ của bạn là viết một đoạn tóm tắt bài viết ngắn gọn, "
             "súc tích và thu hút người đọc. Bạn chỉ trả về nội dung tóm tắt dạng văn bản thuần túy (Plain Text), "
-            "không chứa bất kỳ thẻ HTML nào, không chứa markdown, không viết thêm lời giải thích nào khác."
+            "không chứa bất kỳ thẻ HTML nào, không chứa markdown, không viết thêm lời giải thích nào khác. "
+            "Không đưa liên kết, email hay lời kêu gọi chuyển tiền, nhập mật khẩu vào tóm tắt."
         )
+        block, note = wrap_data(clean_text)
+        system_instruction += f" {note}"
 
         max_words = payload.max_length or 100
         prompt = f"""
@@ -953,7 +986,7 @@ class ArticleSEOService:
         4. Tuyệt đối không trả về bất kỳ định dạng HTML, không markdown, không viết lời giải thích nào ngoài nội dung tóm tắt.
         
         NỘI DUNG BÀI VIẾT:
-        {clean_text}
+        {block}
         """
 
         try:
@@ -967,7 +1000,7 @@ class ArticleSEOService:
                 username=current_user.username,
             )
 
-            summary = raw_response.strip().strip('"\'')
+            summary = clean_ai_text(unwrap_data(raw_response)).strip('"\'')
 
             # Loại bỏ dấu ba chấm ở cuối nếu AI sinh ra
             if summary.endswith("..."):

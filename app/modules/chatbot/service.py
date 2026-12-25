@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.modules.chatbot.faq import detect_faq, faq_answer
 from app.modules.chatbot.guard import check_message, detect_lang
 from app.modules.chatbot.knowledge import match_staff_for_question
-from app.modules.chatbot.output_guard import sanitize_answer
+from app.modules.chatbot.output_guard import UNSAFE_ANSWER, sanitize_answer
 from app.modules.chatbot.prompt import (
     ERROR_ANSWER,
     NO_INFO_ANSWER,
@@ -80,12 +80,12 @@ class ChatbotService:
             logger.error(f"Chatbot call failed: {exc!r}")
             return ChatReply(ERROR_ANSWER[lang], "error")
 
-        answer = sanitize_answer(raw, canary, lang)
+        answer = sanitize_answer(raw, canary, lang, core)
         if answer == REFUSAL_ANSWER[lang]:
             return ChatReply(answer, "refusal")
 
         # Không lưu câu "chưa có thông tin" vào lịch sử: model sẽ bắt chước và từ chối cả những câu sau.
-        if answer != NO_INFO_ANSWER[lang]:
+        if answer not in (NO_INFO_ANSWER[lang], UNSAFE_ANSWER[lang]):
             await self._store.append(session_id, checked.text, answer)
         sources = [{"title": a.title, "url": a.url} for a in articles if a.url in answer]
         return ChatReply(answer, "model", sources)

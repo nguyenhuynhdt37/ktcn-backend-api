@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, status
 from app.core.config import settings
-from app.modules.auth.dependencies import get_current_user, require_admin
+from app.modules.auth.dependencies import require_admin, require_translation_access
 from app.modules.auth.schemas import UserResponse
 from app.modules.translation.exceptions import BatchSizeExceededException
 from app.modules.translation.schemas import (
@@ -24,12 +24,12 @@ translation_router = APIRouter()
 )
 async def translate_text(
     payload: TranslationRequest,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_translation_access),
 ) -> dict[str, str]:
     """
     Dịch tự động một văn bản tiếng Việt sang danh sách các ngôn ngữ đích chỉ định.
     Hỗ trợ truyền context để AI dịch chính xác theo ngữ cảnh.
-    Yêu cầu token xác thực Admin.
+    Dành cho tài khoản có quyền soạn nội dung.
     """
     return await translation_service.translate_text(
         text=payload.text,
@@ -46,12 +46,12 @@ async def translate_text(
 )
 async def translate_texts_batch(
     payload: BatchTranslationRequest,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_translation_access),
 ) -> list[dict[str, str]]:
     """
     Dịch tự động hàng loạt đoạn văn bản tiếng Việt sang danh sách các ngôn ngữ đích chỉ định (Tối ưu hóa batching).
     Hỗ trợ truyền context để AI dịch chính xác theo ngữ cảnh cho toàn bộ danh sách.
-    Yêu cầu token xác thực Admin.
+    Dành cho tài khoản có quyền soạn nội dung.
     """
     if len(payload.texts) > settings.TRANSLATION_MAX_BATCH_SIZE:
         raise BatchSizeExceededException(
@@ -72,13 +72,13 @@ async def translate_texts_batch(
 )
 async def translate_html(
     payload: HTMLTranslationRequest,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_translation_access),
 ) -> dict[str, str]:
     """
     Dịch tự động nội dung HTML của trình soạn thảo văn bản (CKEditor) sang các ngôn ngữ chỉ định.
     Bảo toàn cấu trúc HTML, định dạng, CSS classes, liên kết, bảng biểu, hình ảnh.
     Hỗ trợ truyền context để AI dịch chính xác ngữ cảnh HTML.
-    Yêu cầu token xác thực Admin.
+    Dành cho tài khoản có quyền soạn nội dung.
     """
     return await translation_service.translate_html(
         html_content=payload.html,

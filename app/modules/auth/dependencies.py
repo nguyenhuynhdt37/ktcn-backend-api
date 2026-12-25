@@ -307,6 +307,18 @@ async def require_article_access(
     return user
 
 
+async def require_translation_access(
+    user: UserResponse = Depends(get_current_user),
+) -> UserResponse:
+    """Quản trị viên, cộng tác viên viết bài và tài khoản Khoa có quyền soạn nội dung chữ."""
+    if not any(
+        has_faculty_permission(user, permission)
+        for permission in ("article", "department", "staff")
+    ):
+        raise ForbiddenException(message="Tài khoản của bạn chưa được cấp quyền dịch nội dung.")
+    return user
+
+
 async def get_allowed_department_ids(
     db: AsyncSession, current_user: UserResponse
 ) -> set[uuid.UUID] | None:

@@ -36,3 +36,11 @@ class TranslationFailedException(TranslationException):
         message: str = "Dịch tự động không thành công. Vui lòng thử lại sau hoặc báo quản trị viên.",
     ):
         super().__init__(status_code=502, message=message, error_code="TRANSLATION_FAILED")
+
+
+class TranslationChangedContentException(TranslationFailedException):
+    def __init__(self) -> None:
+        super().__init__(
+            "Bản dịch tự động làm thay đổi liên kết, thẻ HTML hoặc số liệu so với bản gốc nên đã bị loại bỏ. "
+            "Vui lòng thử lại hoặc dịch tay phần này."
+        )

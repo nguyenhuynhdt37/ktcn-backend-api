@@ -23,6 +23,7 @@ from app.modules.article.schemas.admin import (
 from app.modules.department.schemas.admin import DepartmentSEOAnalyzeRequest
 from app.shared.ai import get_ai_service
 from app.modules.article.service import slugify
+from app.shared.security.ai_output import clean_seo_answer, wrap_data
 
 
 class DepartmentSEOService:
@@ -333,8 +334,13 @@ class DepartmentSEOService:
 
             # 1. Categories
             if lang_id:
-                cat_stmt = select(CategoryTranslation.name, CategoryTranslation.slug).where(
-                    CategoryTranslation.language_id == lang_id
+                cat_stmt = select(CategoryTranslation.name, CategoryTranslation.slug).join(
+                    Category, Category.id == CategoryTranslation.category_id
+                ).where(
+                    CategoryTranslation.language_id == lang_id,
+                    Category.deleted_at.is_(None),
+                    Category.is_visible.is_(True),
+                    Category.status != "INACTIVE",
                 ).limit(15)
                 cat_res = await db.execute(cat_stmt)
                 for name, slug in cat_res.all():
@@ -346,8 +352,12 @@ class DepartmentSEOService:
 
             # 2. Departments (Khoa khác)
             if lang_id:
-                dep_stmt = select(DepartmentTranslation.name, DepartmentTranslation.slug).where(
-                    DepartmentTranslation.language_id == lang_id
+                dep_stmt = select(DepartmentTranslation.name, DepartmentTranslation.slug).join(
+                    Department, Department.id == DepartmentTranslation.department_id
+                ).where(
+                    DepartmentTranslation.language_id == lang_id,
+                    Department.deleted_at.is_(None),
+                    Department.is_active.is_(True),
                 ).limit(15)
                 dep_res = await db.execute(dep_stmt)
                 for name, slug in dep_res.all():
@@ -358,7 +368,11 @@ class DepartmentSEOService:
                     })
 
             # 3. Staffs (Giảng viên / Nhân sự)
-            staff_stmt = select(Staff.full_name, Staff.slug).where(Staff.is_active == True).limit(15)
+            staff_stmt = select(Staff.full_name, Staff.slug).where(
+                Staff.is_active.is_(True),
+                Staff.is_visible.is_(True),
+                Staff.deleted_at.is_(None),
+            ).limit(15)
             staff_res = await db.execute(staff_stmt)
             for full_name, slug in staff_res.all():
                 targets.append({
@@ -459,21 +473,22 @@ class DepartmentSEOService:
 
         # Gọi AI Hub (Gemini)
         ai_service = get_ai_service()
+        block, note = wrap_data(f"""THÔNG TIN KHOA/BỘ MÔN:
+- Tên Khoa: {name}
+- Giới thiệu ngắn: {description}
+- Tiêu đề SEO hiện tại: {seo_title or '(Chưa có)'}
+- Mô tả SEO hiện tại: {seo_description or '(Chưa có)'}
+- Từ khóa chính muốn tập trung: {focus_keyword or '(Chưa nhập)'}
+
+CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ TỪ CÁC TRƯỜNG SỨ MỆNH, TẦM NHÌN, LỊCH SỬ, NGHIÊN CỨU):
+- Các Tiêu đề phụ (Headings): {json.dumps(preprocessed.get("headings", []), ensure_ascii=False)}
+- Tổng số từ: {len(preprocessed.get("clean_text", "").split())} từ.
+- Mật độ xuất hiện từ khóa chính thực tế: {rules_result.get("keyword_density"):.2f}%.""")
         user_prompt = f"""
         Bạn là chuyên gia tối ưu hóa công cụ tìm kiếm (SEO Specialist) cho website trường Đại học.
         Hãy phân tích dữ liệu trang giới thiệu Khoa/Bộ môn học thuật đã được tiền xử lý dưới đây và đưa ra đánh giá, gợi ý cải thiện cụ thể.
 
-        THÔNG TIN KHOA/BỘ MÔN:
-        - Tên Khoa: {name}
-        - Giới thiệu ngắn: {description}
-        - Tiêu đề SEO hiện tại: {seo_title or '(Chưa có)'}
-        - Mô tả SEO hiện tại: {seo_description or '(Chưa có)'}
-        - Từ khóa chính muốn tập trung: {focus_keyword or '(Chưa nhập)'}
-
-        CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ TỪ CÁC TRƯỜNG SỨ MỆNH, TẦM NHÌN, LỊCH SỬ, NGHIÊN CỨU):
-        - Các Tiêu đề phụ (Headings): {json.dumps(preprocessed.get("headings", []), ensure_ascii=False)}
-        - Tổng số từ: {len(preprocessed.get("clean_text", "").split())} từ.
-        - Mật độ xuất hiện từ khóa chính thực tế: {rules_result.get("keyword_density"):.2f}%.
+        {block}
 
         KẾT QUẢ PHÂN TÍCH TĨNH:
         - Điểm SEO tính được: {rules_result.get("score")}/100.
@@ -508,7 +523,10 @@ class DepartmentSEOService:
         3. Viết bằng tiếng Việt tự nhiên, trang trọng, chuyên nghiệp.
         """
 
-        system_instruction = "Bạn là trợ lý AI SEO Assistant chuyên nghiệp cho trang giới thiệu khoa/bộ môn trường đại học. Bạn chỉ trả về dữ liệu định dạng JSON hợp lệ."
+        system_instruction = (
+            "Bạn là trợ lý AI SEO Assistant chuyên nghiệp cho trang giới thiệu khoa/bộ môn trường đại học. "
+            f"Bạn chỉ trả về dữ liệu định dạng JSON hợp lệ. {note}"
+        )
 
         ai_response_json = {}
         try:
@@ -544,11 +562,13 @@ class DepartmentSEOService:
                 "internal_links": []
             }
 
-        suggestions_list = ai_response_json.get("suggestions", []) or ["Cân nhắc tối ưu hóa các trường thông tin."]
+        clean_seo_answer(ai_response_json)
+        suggestions_list = ai_response_json["suggestions"] or ["Cân nhắc tối ưu hóa các trường thông tin."]
         
         internal_links_list = []
-        for link in ai_response_json.get("internal_links", []) or []:
-            if link.get("anchor_text") and link.get("url"):
+        internal_urls = {item["url"] for item in internal_targets}
+        for link in ai_response_json.get("internal_links") or []:
+            if isinstance(link, dict) and link.get("anchor_text") and link.get("url") in internal_urls:
                 internal_links_list.append(InternalLinkSuggestion(
                     anchor_text=link.get("anchor_text"),
                     url=link.get("url"),

@@ -1,7 +1,9 @@
 """Kiểm tra/làm sạch câu trả lời của model trước khi trả cho người dùng."""
 import re
 
+from app.modules.chatbot.guard import fold
 from app.modules.chatbot.prompt import LEAK_MARKERS, NO_INFO_ANSWER, REFUSAL_ANSWER
+from app.shared.security.ai_output import find_links, redact_links, strip_invisible
 
 MAX_ANSWER_CHARS = 2000
 _BLOCKS = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
@@ -57,12 +59,84 @@ def _strip_redundant_no_info_lines(text: str) -> str:
     return text
 
 
-def sanitize_answer(answer: str, canary: str, lang: str) -> str:
+_HIDDEN_LINK = {"vi": "[liên kết ngoài đã ẩn]", "en": "[external link hidden]"}
+UNSAFE_ANSWER = {
+    "vi": "Mình không thể hướng dẫn việc này vì có nội dung liên quan đến mật khẩu, giấy tờ cá nhân hoặc chuyển tiền. "
+          "Trường không yêu cầu nhập mật khẩu hay chuyển tiền qua chatbot. Bạn vui lòng gọi 0238 3855 452 hoặc xem "
+          "trang Tư vấn tuyển sinh (/vi/tu-van-tuyen-sinh) để được xác minh.",
+    "en": "I can't help with this because it involves passwords, personal documents or money transfers. The College "
+          "never asks for passwords or payments through this chatbot. Please call 0238 3855 452 or see the Admissions "
+          "Consultation page (/en/admissions-consultation) to verify.",
+}
+
+# Mẫu trên văn bản đã fold (không dấu).
+_SECRET = (
+    r"(?:mat khau|password|passcode|otp|ma (?:xac (?:thuc|nhan|minh)|dang nhap|pin)|pin|cvv|"
+    r"so (?:cccd|cmnd|can cuoc|chung minh|the|giay to)|(?:verification|login|security) code|id (?:card )?number)"
+)
+_GIVE = (
+    r"(?:nhap|gui|cung cap|dien|khai bao|dang nhap|xac (?:thuc|minh|nhan)|cho (?:minh|toi) biet|"
+    r"enter|send|provide|submit|share|type|give|confirm|verify|log ?in|sign in)"
+)
+_PAY = r"(?:chuyen|nop|dong|gui|thanh toan|tra (?:tien|phi)|nap|transfer|pay|deposit|wire|send|remit)"
+_ACCOUNT = r"(?:so tai khoan|tai khoan|stk|account)"
+_UNSAFE_PATTERNS = [
+    re.compile(pattern)
+    for pattern in (
+        rf"\b{_GIVE}\b.{{0,80}}\b{_SECRET}\b",
+        rf"\b{_SECRET}\b.{{0,40}}\b{_GIVE}\b",
+        rf"\b{_PAY}\b.{{0,80}}\b(?:vao|toi|den|to|into) (?:the )?{_ACCOUNT}\b",
+        rf"\b{_PAY}\b.{{0,80}}\b{_ACCOUNT}\b.{{0,30}}\d{{3}}",
+        r"\b(?:so tai khoan|stk|account (?:number|no))\b.{0,40}\d(?: ?\d){5}",
+        r"\bchuyen (?:khoan|tien)\b.{0,60}\b(?:toi|den|vao|cho|ngay|truoc)\b",
+        r"\bchuyen\b.{0,20}\d.{0,15}\b(?:dong|vnd|trieu|nghin|k)\b",
+        r"\b(?:dat coc|tien coc|phi giu cho)\b",
+    )
+]
+_NEGATED = re.compile(
+    r"\b(?:khong|dung|chua|never|not|don t)(?: \w+){0,2} "
+    rf"(?:{_GIVE}|{_PAY}|dat coc)\b"
+)
+_NO_INFORMATION = re.compile(
+    r"\b(?:khong|chua) (?:\w+ ){0,2}thong tin\b|\b(?:don t|do not) have\b.{0,20}\binformation\b"
+)
+
+
+def _asks_for_secret_or_money(sentence: str) -> bool:
+    folded = fold(sentence)
+    # Bỏ các cụm phủ định ("không cung cấp mật khẩu") rồi mới xét phần còn lại.
+    remaining = _NEGATED.sub(" ", folded)
+    for pattern in _UNSAFE_PATTERNS:
+        match = pattern.search(remaining)
+        if not match:
+            continue
+        before = remaining[: match.end()]
+        if _NO_INFORMATION.search(before) and not re.search(r"\d{3}", remaining):
+            continue
+        return True
+    return False
+
+
+def _has_unsafe_request(text: str) -> bool:
+    """Có câu bảo người dùng đưa mật khẩu, mã xác thực, số giấy tờ hoặc chuyển tiền."""
+    return any(_asks_for_secret_or_money(s) for s in re.split(r"(?<=[.!?])\s+|\n", text))
+
+
+def _school_links(core: str) -> set[str]:
+    """Email cán bộ/đơn vị và trang mạng xã hội do quản trị viên nhập trong Cài đặt."""
+    links = {link for link in find_links(core) if "@" in link and "/" not in link}
+    links.update(re.findall(r"^- (?:Website|Facebook Fanpage): (\S+)$", core, re.MULTILINE))
+    return links
+
+
+def sanitize_answer(answer: str, canary: str, lang: str, core: str = "") -> str:
+    """`core` là dữ liệu trường đã đưa cho model, dùng để biết liên kết nào là của trường."""
     lang = lang if lang in ("vi", "en") else "vi"
-    text = answer or ""
+    text = strip_invisible(answer or "")
     lowered = text.lower()
 
-    if canary and canary in text:
+    # So cả khi chuỗi bị chèn thẻ, dấu cách hoặc dấu gạch vào giữa.
+    if canary and canary in re.sub(r"[^a-z0-9]", "", _TAGS.sub("", lowered)):
         return REFUSAL_ANSWER[lang]
     if "<school_data" in lowered or "<articles" in lowered:
         return REFUSAL_ANSWER[lang]
@@ -72,6 +146,10 @@ def sanitize_answer(answer: str, canary: str, lang: str) -> str:
     text = _plain_text(_TAGS.sub("", _BLOCKS.sub("", text)), lang).strip()
     if not text:
         return NO_INFO_ANSWER[lang]
+    if _has_unsafe_request(text):
+        # Bỏ cả câu trả lời: phần còn lại thường dẫn tới chính bài viết lừa đảo.
+        return UNSAFE_ANSWER[lang]
+    text = redact_links(text, _HIDDEN_LINK[lang], _school_links(core))
     text = _strip_redundant_no_info_lines(text).strip()
     if not text:
         return NO_INFO_ANSWER[lang]
