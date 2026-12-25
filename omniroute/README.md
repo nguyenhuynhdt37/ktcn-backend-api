@@ -41,10 +41,9 @@ OmniRoute sẽ chạy tại cổng `8090` của local machine.
 Để chuyển hệ thống backend sang sử dụng OmniRoute, hãy cấu hình các biến môi trường sau trong file `.env` của backend:
 
 ```env
-AI_PROVIDER="omniroute"
 AI_BASE_URL="http://localhost:8090"
 AI_API_KEY="sk-omniroute-secret-key"
 AI_DEFAULT_MODEL="gpt-4o"
 ```
 
-Khi cấu hình này được kích hoạt, mọi yêu cầu từ `AIService` trong dự án sẽ được chuyển tiếp qua cổng `8090` của OmniRoute để định tuyến thông minh.
+Các việc chưa được superadmin chuyển sang kết nối khác trên trang AI Hub sẽ được chuyển tiếp qua cổng `8090` của OmniRoute để định tuyến thông minh.

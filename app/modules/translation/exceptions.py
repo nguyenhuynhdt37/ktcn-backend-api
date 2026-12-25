@@ -28,3 +28,11 @@ class BatchSizeExceededException(TranslationException):
             message=message,
             error_code="TRANSLATION_BATCH_SIZE_EXCEEDED"
         )
+
+
+class TranslationFailedException(TranslationException):
+    def __init__(
+        self,
+        message: str = "Dịch tự động không thành công. Vui lòng thử lại sau hoặc báo quản trị viên.",
+    ):
+        super().__init__(status_code=502, message=message, error_code="TRANSLATION_FAILED")

@@ -1,6 +1,7 @@
 """Offline checks for response headers, upload guards, and rate limiting."""
 
 import io
+import json
 
 import pytest
 from fastapi import Request
@@ -99,6 +100,28 @@ def test_rate_limit_categories():
     middleware = RateLimitMiddleware(None)
     assert middleware._get_limit_for_path("/api/v1/auth/login")[2] == "auth"
     assert middleware._get_limit_for_path("/api/v1/ai-hub/rewrite")[2] == "ai"
+    assert middleware._get_limit_for_path("/api/v1/ai-hub/spend", "GET")[2] == "global"
+    # Lưu cấu hình không gọi AI nên không tính vào hạn mức gọi AI.
+    for method, path in (
+        ("POST", "connections"),
+        ("PATCH", "connections/1"),
+        ("DELETE", "connections/1"),
+        ("PUT", "tasks/chatbot"),
+        ("DELETE", "tasks/chatbot"),
+        ("PUT", "prices"),
+        ("POST", "connections/models"),
+    ):
+        limit = middleware._get_limit_for_path(f"/api/v1/ai-hub/{path}", method)
+        assert limit[2] == "global", path
+    for path in (
+        "connections/test",
+        "connections/1/test",
+        "tasks/chatbot/test",
+        "playground",
+        "embedding-playground",
+    ):
+        assert middleware._get_limit_for_path(f"/api/v1/ai-hub/{path}")[2] == "ai"
+    assert middleware._get_limit_for_path("/api/v1/translation", "GET")[2] == "ai"
     assert middleware._get_limit_for_path("/api/v1/articles")[2] == "global"
     # A direct (untrusted) peer cannot pick its own identity through headers.
     request = http_request(headers={"X-Forwarded-For": "198.51.100.8, 203.0.113.5", "CF-Connecting-IP": "192.0.2.9"})
@@ -137,6 +160,7 @@ async def test_rate_limit_returns_429_when_the_window_is_full(monkeypatch):
     assert response.status_code == 429
     assert response.headers["retry-after"]
     assert called is False
+    assert "Bạn thao tác quá nhanh" in json.loads(response.body)["error"]["message"]
 
 
 @pytest.mark.asyncio

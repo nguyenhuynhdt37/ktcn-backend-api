@@ -170,7 +170,10 @@ async def test_member_cannot_lock_or_unlock_even_own_account(account_api, suffix
 
 @pytest.fixture
 def ai_api(monkeypatch):
+    from app.modules.ai_hub import config_service
     from app.modules.ai_hub.routers import admin as ai_module
+    from app.modules.ai_hub.schemas import AISpendResponse
+    from app.modules.ai_hub.schemas.admin import AISpendTotals
     from app.modules.translation.routers import admin as translation_module
     from app.shared.ai import get_ai_service
 
@@ -179,13 +182,24 @@ def ai_api(monkeypatch):
     app.include_router(ai_module.ai_hub_router, prefix="/api/v1/ai-hub")
     app.include_router(translation_module.translation_router,
                        prefix="/api/v1/translation")
-    writes = Mock()
-    monkeypatch.setattr(ai_module, "save_active_model", writes)
-    monkeypatch.setattr(ai_module, "save_active_embedding_model", writes)
-    monkeypatch.setattr(translation_module, "save_active_model", writes)
-    monkeypatch.setattr(translation_module, "get_active_model", lambda: "test-model")
+    writes = AsyncMock()
+    monkeypatch.setattr(config_service, "save_task", writes)
+    monkeypatch.setattr(config_service, "create_connection", writes)
+    monkeypatch.setattr(
+        translation_module,
+        "resolve_target",
+        AsyncMock(return_value=SimpleNamespace(model="test-model")),
+    )
     logs = AsyncMock(return_value=(0, []))
-    spend = AsyncMock(return_value=([], []))
+    spend = AsyncMock(
+        return_value=AISpendResponse(
+            totals=AISpendTotals(),
+            time_series=[],
+            user_spend=[],
+            task_spend=[],
+            model_spend=[],
+        )
+    )
     monkeypatch.setattr(ai_module.ai_hub_service, "get_logs", logs)
     monkeypatch.setattr(ai_module.ai_hub_service, "get_spend_statistics", spend)
     translate = AsyncMock(return_value={"en": "Hello"})
@@ -202,12 +216,18 @@ def ai_api(monkeypatch):
     return app, writes, logs, spend
 
 
-@pytest.mark.parametrize("method,path,body", [
-    ("POST", "/api/v1/ai-hub/settings", {"active_model": "test-model"}),
-    ("POST", "/api/v1/translation/ai/settings", {"active_model": "test-model"}),
+CONFIGURE_AI = [
+    ("PUT", "/api/v1/ai-hub/tasks/chatbot", {"connection_id": None, "model": "m"}),
+    ("POST", "/api/v1/ai-hub/connections",
+     {"name": "A", "provider": "openai", "api_key": "test-key"}),
+]
+READ_AI_USAGE = [
     ("GET", "/api/v1/ai-hub/logs", None),
     ("GET", "/api/v1/ai-hub/spend", None),
-])
+]
+
+
+@pytest.mark.parametrize("method,path,body", CONFIGURE_AI + READ_AI_USAGE)
 async def test_member_cannot_change_global_ai_settings_or_read_others_usage(
     ai_api, method, path, body
 ):
@@ -223,23 +243,30 @@ async def test_member_cannot_change_global_ai_settings_or_read_others_usage(
     spend.assert_not_awaited()
 
 
-@pytest.mark.parametrize("method,path,body", [
-    ("POST", "/api/v1/ai-hub/settings", {"active_model": "test-model"}),
-    ("POST", "/api/v1/translation/ai/settings", {"active_model": "test-model"}),
-    ("GET", "/api/v1/ai-hub/logs", None),
-    ("GET", "/api/v1/ai-hub/spend", None),
-])
-async def test_admin_retains_global_ai_administration(ai_api, method, path, body):
+@pytest.mark.parametrize("path", ["/api/v1/ai-hub/logs", "/api/v1/ai-hub/spend"])
+async def test_admin_retains_ai_usage_access(ai_api, path):
     app, _, _, _ = ai_api
     authenticate(app, admin=True)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        response = await client.request(method, path, json=body)
+        response = await client.get(path)
     assert response.status_code == 200
 
 
-async def test_member_retains_translation_and_model_selection(ai_api):
+@pytest.mark.parametrize("method,path,body", CONFIGURE_AI)
+async def test_admin_cannot_configure_ai(ai_api, method, path, body):
+    app, writes, _, _ = ai_api
+    authenticate(app, admin=True)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await client.request(method, path, json=body)
+    assert response.status_code == 403
+    writes.assert_not_awaited()
+
+
+async def test_member_can_translate_but_not_list_models(ai_api):
     app, _, _, _ = ai_api
     authenticate(app)
     async with httpx.AsyncClient(
@@ -249,7 +276,9 @@ async def test_member_retains_translation_and_model_selection(ai_api):
         translation = await client.post(
             "/api/v1/translation", json={"text": "Xin chào", "target_languages": ["en"]}
         )
-    assert models.status_code == 200
-    assert models.json()["models"] == [{"id": "test-model"}]
+        authenticate(app, admin=True)
+        admin_models = await client.get("/api/v1/translation/ai/models")
+    assert models.status_code == 403
     assert translation.status_code == 200
     assert translation.json() == {"en": "Hello"}
+    assert admin_models.json()["models"] == [{"id": "test-model"}]

@@ -1,30 +1,31 @@
 # 🤖 Tính Năng AI Hub & Trợ Lý SEO (AI Hub & SEO Assistant)
 
-Module AI Hub là trung tâm trí tuệ nhân tạo của hệ thống, kết nối backend với các mô hình ngôn ngữ lớn (LLM) thông qua **OmniRoute AI Gateway**, hỗ trợ biên tập viên tối ưu hóa nội dung, tự động sinh thẻ SEO, tóm tắt bài viết, và kiểm soát chi phí token theo thời gian thực.
+Module AI Hub là trung tâm trí tuệ nhân tạo của hệ thống, kết nối backend với các mô hình ngôn ngữ lớn (LLM) qua các kết nối do superadmin cấu hình hoặc cổng **OmniRoute** mặc định, hỗ trợ biên tập viên tối ưu hóa nội dung, tự động sinh thẻ SEO, tóm tắt bài viết, và kiểm soát chi phí token theo thời gian thực.
 
 ---
 
-## 1. 🌐 Kiến Trúc AI Gateway (OmniRoute Integration)
+## 1. 🌐 Kết Nối AI
 
-Thay vì kết nối trực tiếp đến từng nhà cung cấp (Google Gemini, OpenAI, Anthropic) với các thư viện SDK phân mảnh, hệ thống chuẩn hóa luồng giao tiếp thông qua **OmniRoute (triển khai trên nền LiteLLM)**:
+Superadmin quản lý các kết nối trên trang **AI Management Hub → Cấu hình**. Mỗi kết nối có một khóa API; một nhà cung cấp có thể có nhiều kết nối. Chatbot và dịch bài mỗi việc chọn một kết nối và một mô hình. Trợ lý SEO dùng chung thiết lập với dịch bài.
 
 ```mermaid
 flowchart LR
-    Backend["FastAPI Backend\n(AIService)"]
-    OmniRoute["OmniRoute Gateway\n(LiteLLM :8090)"]
-    Gemini["Google Gemini\n(2.5 Flash / Pro)"]
-    OpenAI["OpenAI\n(GPT-4o / GPT-4o-mini)"]
-    Claude["Anthropic\n(Claude 3.5 Sonnet)"]
-
-    Backend -- "Chuẩn OpenAI API\nBearer Token" --> OmniRoute
-    OmniRoute -- "Smart Routing\n& Fallback" --> Gemini
-    OmniRoute -. "Dự phòng khi lỗi" .-> OpenAI
-    OmniRoute -. "Tùy chọn" .-> Claude
+    Chatbot --> AIService
+    Translation["Dịch bài, SEO"] --> AIService
+    AIService -- "việc chưa cấu hình" --> Gateway["Cổng mặc định trong .env\n(OmniRoute / LiteLLM)"]
+    AIService -- "việc đã chọn kết nối" --> Provider["Nhà cung cấp\n(OpenAI, Gemini, Claude, ...)"]
 ```
 
-### Ưu điểm:
-- **Tính độc lập cao:** Có thể đổi API Key, chuyển đổi model AI hoặc cấu hình tỉ lệ cân bằng tải trực tiếp trên OmniRoute mà không cần restart máy chủ backend hay sửa code.
-- **Khả năng dự phòng (Fallback):** Nếu một nhà cung cấp gặp sự cố hoặc vượt giới hạn rate limit, OmniRoute tự động chuyển tiếp request sang nhà cung cấp dự phòng mà không làm gián đoạn trải nghiệm người dùng.
+- **Mẫu có sẵn** nằm trong `app/shared/ai/presets.py`. Loại **Tự cấu hình** nhận dịch vụ theo chuẩn OpenAI Chat Completions hoặc Anthropic Messages.
+- **Khóa API** được mã hóa bằng `AI_CREDENTIALS_KEY`. API chỉ trả về 4 ký tự cuối. Đổi địa chỉ hoặc nhà cung cấp thì phải nhập lại khóa.
+- **Địa chỉ tự nhập** phải là `https`, cổng 443 và trỏ tới IP công khai; điều này được kiểm tra lại ở mỗi lần gọi. Mô hình trong mạng nội bộ phải đi qua cổng mặc định.
+- **Không tự chuyển kết nối khi lỗi.** Chuỗi dự phòng của OmniRoute chỉ áp dụng cho việc đang dùng cổng mặc định.
+- **Dịch lỗi** trả về 502 `TRANSLATION_FAILED`, không trả lại bản tiếng Việt.
+
+| Quyền | Được làm |
+|---|---|
+| `super_admin` | Cấu hình kết nối, phân công, đơn giá |
+| `admin`, `super_admin` | Xem thống kê, nhật ký; dùng Playground |
 
 ---
 
@@ -47,11 +48,19 @@ flowchart LR
 
 ## 3. 📊 Giám Sát Chi Phí & Nhật Ký Token (AI Request Logs & Quota)
 
-Mỗi lần gọi AI đều được ghi lại vào bảng `ai_request_logs`:
-- **`model_name` & `provider`:** Mô hình và nhà cung cấp phục vụ yêu cầu.
-- **`prompt_tokens` & `completion_tokens`:** Số lượng token đầu vào và đầu ra.
-- **`estimated_cost`:** Chi phí ước tính bằng USD được tự động tính toán dựa trên bảng đơn giá của mô hình.
-- **`latency_ms`:** Thời gian phản hồi của mô hình (mili-giây).
-- **`user_id`:** Quản trị viên đã yêu cầu tác vụ AI.
+Mỗi lần gọi AI đều được ghi vào bảng `ai_request_logs`:
 
-Quản trị viên có thể xem biểu đồ tổng lượng token đã dùng trong tháng qua Dashboard để quản lý ngân sách vận hành hiệu quả.
+- **`task`:** `chatbot`, `translation`, `seo`, `playground`, `embedding` hoặc `connection_test`. Dòng cũ để trống.
+- **`connection_name`, `requested_model`, `model`:** kết nối, mô hình đã chọn và mô hình thật đã trả lời.
+- **`tokens_prompt`, `tokens_completion`, `latency_ms`:** số token và thời gian phản hồi.
+- **`user_id`:** tài khoản yêu cầu; trống nếu là khách dùng chatbot.
+- **`cost`, `cost_source`:** chi phí USD và nguồn của nó.
+
+| `cost_source` | Ý nghĩa |
+|---|---|
+| `provider` | Nhà cung cấp trả về (hiện có OpenRouter) |
+| `price_table` | Tính theo đơn giá superadmin nhập tại lúc gọi |
+| `none` | Chưa có đơn giá; trang thống kê báo số cuộc gọi này |
+| `legacy` | Ước tính theo bảng giá cũ từng viết trong mã |
+
+Thống kê gom theo giờ Việt Nam. Mọi khối trên trang dùng chung một khoảng thời gian: 30 ngày, 12 tháng, 5 năm hoặc toàn bộ.

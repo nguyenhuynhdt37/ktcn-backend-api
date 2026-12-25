@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from loguru import logger
 
 from app.core.config import settings
 from app.core.database import engine
@@ -148,6 +149,7 @@ from app.modules.tag.models import Tag  # noqa: F401
 from app.modules.tag.routers.admin import router as tag_admin_router
 from app.modules.tag.routers.portal import router as tag_portal_router
 from app.modules.translation import translation_router, translation_service
+from app.shared.ai.credentials import is_configured as ai_credentials_configured
 from app.shared.redis import close_redis, init_redis
 
 # Initialize global logging configuration
@@ -162,6 +164,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # Startup: Initialize Redis pool
     init_redis()
+
+    if settings.AI_CREDENTIALS_KEY and not ai_credentials_configured():
+        logger.error("AI_CREDENTIALS_KEY sai định dạng: chưa lưu và đọc được khóa API")
 
     # Startup: Warmup translation model (NLLB-200)
     translation_service.warmup()

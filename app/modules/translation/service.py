@@ -1,9 +1,11 @@
 import json
+from typing import Any
 
 import redis.asyncio as aioredis
 from loguru import logger
 
 from app.core.config import settings
+from app.modules.translation.exceptions import TranslationFailedException
 from app.modules.translation.schemas.common import TranslationContext
 from app.modules.translation.utils import (
     get_cache_key,
@@ -12,7 +14,10 @@ from app.modules.translation.utils import (
     should_skip_translation,
     validate_translation_input,
 )
+from app.shared.ai.errors import AICallError
 from app.shared.ai.service import AIService
+from app.shared.ai.targets import resolve_target
+from app.shared.ai.types import AITarget
 from app.shared.redis import redis_pool
 
 # Mapping mã ngôn ngữ sang tên ngôn ngữ rõ ràng cho LLM
@@ -109,41 +114,62 @@ CONTEXT_PROMPTS = {
 
 class TranslationService:
     """
-    Dịch vụ dịch thuật tự động sử dụng OmniRoute Gateway (Gemini-2.5-Flash) qua AIService,
-    tối ưu hóa cho môi trường Production.
+    Dịch tự động bằng kết nối AI được chọn cho việc dịch bài.
+
+    Khi AI lỗi, các hàm dịch báo `TranslationFailedException` thay vì trả lại bản gốc.
     """
-    def __init__(self):
+
+    def __init__(self) -> None:
         self.ai_service = AIService()
 
-        # Giữ lại các thuộc tính này để đảm bảo tương thích ngược với Unit Tests hiện tại
+        # Giữ lại các thuộc tính này để tương thích với unit test hiện có
         self._is_ready = True
-        self._model = "OmniRoute"
-        self._tokenizer = "OmniRoute"
-
-    @property
-    def model_name(self) -> str:
-        """Lấy tên model chat đang hoạt động động từ cấu hình hệ thống."""
-        from app.shared.ai.config import get_active_model
-        return f"OmniRoute Gateway ({get_active_model()})"
-
-    def load_model(self) -> None:
-        """Tương thích ngược: Đăng ký dịch vụ dịch thuật đã sẵn sàng."""
-        logger.info("✅ Dịch vụ dịch thuật OmniRoute Gateway đã sẵn sàng.")
-        self._is_ready = True
+        self._model = "AIService"
+        self._tokenizer = "AIService"
 
     def warmup(self) -> None:
-        """Tương thích ngược: Bỏ qua warmup mô hình local."""
-        logger.info("✅ Warmup dịch thuật bỏ qua (sử dụng OmniRoute Gateway).")
-        self._is_ready = True
+        """Không có mô hình cục bộ nên không cần khởi động trước."""
+        logger.info("Dịch vụ dịch thuật đã sẵn sàng.")
 
-    async def _get_cache(self, text: str, tgt_lang: str, context: TranslationContext | None = None) -> str | None:
+    async def _ask(
+        self,
+        prompt: str,
+        system_instruction: str,
+        target: AITarget,
+        actor: dict[str, Any] | None,
+    ) -> str:
+        """Gọi AI và bỏ phần bọc ``` nếu mô hình tự thêm vào."""
+        answer = await self.ai_service.generate_text(
+            prompt=prompt,
+            system_instruction=system_instruction,
+            temperature=0.0,
+            task="translation",
+            target=target,
+            **(actor or {}),
+        )
+        answer = answer.strip()
+        if answer.startswith("```"):
+            lines = answer.splitlines()[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            answer = "\n".join(lines).strip()
+        if not answer:
+            raise AICallError("empty")
+        return answer
+
+    @staticmethod
+    def _failed(lang: str, exc: Exception) -> TranslationFailedException:
+        logger.error(f"Dịch sang {lang} thất bại: {type(exc).__name__}: {exc}")
+        return TranslationFailedException()
+
+    async def _get_cache(self, text: str, tgt_lang: str, context: TranslationContext | None = None, scope: str = "") -> str | None:
         """Lấy bản dịch từ Redis cache."""
         if not redis_pool:
             return None
         client = None
         try:
             client = aioredis.Redis(connection_pool=redis_pool)
-            key = get_cache_key(text, tgt_lang)
+            key = f"{get_cache_key(text, tgt_lang)}:{scope}"
             if context:
                 key = f"{key}:{context.value}"
             val = await client.get(key)
@@ -158,14 +184,14 @@ class TranslationService:
                 await client.aclose()
         return None
 
-    async def _set_cache(self, text: str, tgt_lang: str, translated: str, context: TranslationContext | None = None) -> None:
+    async def _set_cache(self, text: str, tgt_lang: str, translated: str, context: TranslationContext | None = None, scope: str = "") -> None:
         """Lưu bản dịch vào Redis cache."""
         if not redis_pool:
             return
         client = None
         try:
             client = aioredis.Redis(connection_pool=redis_pool)
-            key = get_cache_key(text, tgt_lang)
+            key = f"{get_cache_key(text, tgt_lang)}:{scope}"
             if context:
                 key = f"{key}:{context.value}"
             await client.setex(key, settings.TRANSLATION_CACHE_TTL, translated)
@@ -179,7 +205,8 @@ class TranslationService:
         self,
         text: str,
         target_languages: list[str],
-        context: TranslationContext | None = None
+        context: TranslationContext | None = None,
+        actor: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """
         API chính dịch một đoạn văn bản tiếng Việt sang danh sách ngôn ngữ đích.
@@ -197,17 +224,18 @@ class TranslationService:
 
         # Tiền xử lý (khử ALL CAPS)
         processed_text, is_all_caps = preprocess_text(text)
+        target = await resolve_target("translation")
 
         for lang in target_languages:
             if lang == "vi":
                 continue
             # 1. Kiểm tra cache với text đã tiền xử lý
-            cached = await self._get_cache(processed_text, lang, context)
+            cached = await self._get_cache(processed_text, lang, context, target.cache_scope)
             if cached is not None:
                 response[lang] = postprocess_text(cached, is_all_caps)
                 continue
 
-            # 2. Gọi AIService dịch qua OmniRoute
+            # 2. Gọi AI dịch
             tgt_lang_name = LANG_MAP.get(lang, lang)
             system_instruction = (
                 "Bạn là một dịch giả chuyên nghiệp. Hãy dịch văn bản từ tiếng Việt sang ngôn ngữ đích được yêu cầu. "
@@ -220,23 +248,12 @@ class TranslationService:
 
             prompt = f"Dịch văn bản sau sang {tgt_lang_name}:\n{processed_text}"
 
-            cache_hit_success = False
             try:
-                translated = await self.ai_service.generate_text(
-                    prompt=prompt,
-                    system_instruction=system_instruction,
-                    temperature=0.0,
-                )
-                translated = translated.strip()
-                cache_hit_success = True
-            except Exception as e:
-                logger.error(f"Lỗi khi dịch text qua AIService ({lang}): {e}")
-                # Fallback: Trả về bản gốc nếu AI lỗi (không cache fallback)
-                translated = processed_text
+                translated = await self._ask(prompt, system_instruction, target, actor)
+            except Exception as exc:
+                raise self._failed(lang, exc) from exc
 
-            # 3. Chỉ lưu cache khi AI dịch thành công
-            if cache_hit_success:
-                await self._set_cache(processed_text, lang, translated, context)
+            await self._set_cache(processed_text, lang, translated, context, target.cache_scope)
             response[lang] = postprocess_text(translated, is_all_caps)
 
         return response
@@ -245,7 +262,8 @@ class TranslationService:
         self,
         texts: list[str],
         target_languages: list[str],
-        context: TranslationContext | None = None
+        context: TranslationContext | None = None,
+        actor: dict[str, Any] | None = None,
     ) -> list[dict[str, str]]:
         """
         API dịch một danh sách đoạn văn bản sang danh sách ngôn ngữ đích (Tối ưu hóa batch).
@@ -256,6 +274,7 @@ class TranslationService:
 
         # Khởi tạo kết quả
         results = [{"vi": text} for text in texts]
+        target = await resolve_target("translation")
 
         for lang in target_languages:
             if lang == "vi":
@@ -276,7 +295,7 @@ class TranslationService:
                 preprocess_info[idx] = (processed_text, is_all_caps)
 
                 # 1. Kiểm tra cache
-                cached = await self._get_cache(processed_text, lang, context)
+                cached = await self._get_cache(processed_text, lang, context, target.cache_scope)
                 if cached is not None:
                     results[idx][lang] = postprocess_text(cached, is_all_caps)
                 else:
@@ -298,80 +317,72 @@ class TranslationService:
 
                 prompt = f"Dịch danh sách các văn bản sau sang {tgt_lang_name}:\n{json.dumps(pending_texts, ensure_ascii=False)}"
 
-                cache_flags: list[bool] = []
-                try:
-                    translated_resp = await self.ai_service.generate_text(
-                        prompt=prompt,
-                        system_instruction=system_instruction,
-                        temperature=0.0,
-                    )
-                    translated_resp = translated_resp.strip()
-
-                    # Loại bỏ phần bọc ```json và ``` nếu AI vẫn thêm vào
-                    if translated_resp.startswith("```"):
-                        lines = translated_resp.splitlines()
-                        if lines[0].startswith("```"):
-                            lines = lines[1:]
-                        if lines and lines[-1].startswith("```"):
-                            lines = lines[:-1]
-                        translated_resp = "\n".join(lines).strip()
-
-                    translated_list = json.loads(translated_resp)
-                    if (
-                        not isinstance(translated_list, list)
-                        or len(translated_list) != len(pending_texts)
-                        or not all(isinstance(item, str) for item in translated_list)
-                    ):
-                        raise ValueError(
-                            "Dữ liệu dịch trả về không hợp lệ hoặc không khớp số lượng."
-                        )
-                    cache_flags = [True] * len(pending_texts)
-                except Exception as e:
-                    logger.warning(f"Lỗi khi dịch batch qua AIService ({lang}), tiến hành fallback dịch tuần tự: {e}")
-                    # Fallback: dịch từng câu đơn lẻ
-                    translated_list = []
-                    cache_flags = []
-                    for p_text in pending_texts:
-                        single_prompt = f"Dịch văn bản sau sang {tgt_lang_name}:\n{p_text}"
-                        single_instruction = (
-                            "Bạn là một dịch giả chuyên nghiệp. Hãy dịch văn bản từ tiếng Việt sang ngôn ngữ đích được yêu cầu. "
-                            "Chỉ trả về kết quả dịch trực tiếp, không giải thích, không thêm bất kỳ ký tự hay lời chào nào khác."
-                        )
-                        if context and context in CONTEXT_PROMPTS:
-                            single_instruction += f"\nNgữ cảnh dịch: {CONTEXT_PROMPTS[context]}"
-                        try:
-                            t_single = await self.ai_service.generate_text(
-                                prompt=single_prompt,
-                                system_instruction=single_instruction,
-                                temperature=0.0,
-                            )
-                            translated_list.append(t_single.strip())
-                            cache_flags.append(True)
-                        except Exception as ex:
-                            logger.error(f"Fallback dịch đơn lẻ thất bại: {ex}")
-                            translated_list.append(p_text)
-                            cache_flags.append(False)
+                translated_list = await self._translate_list(
+                    pending_texts, prompt, system_instruction, tgt_lang_name, context, target, actor
+                )
 
                 # Lưu cache và map kết quả
-                for idx_in_pending, translated in enumerate(translated_list):
-                    original_idx = pending_indices[idx_in_pending]
+                for original_idx, translated in zip(pending_indices, translated_list, strict=True):
                     processed_text, is_all_caps = preprocess_info[original_idx]
-
-                    if cache_flags[idx_in_pending]:
-                        await self._set_cache(processed_text, lang, translated, context)
+                    await self._set_cache(processed_text, lang, translated, context, target.cache_scope)
                     results[original_idx][lang] = postprocess_text(translated, is_all_caps)
 
         return results
+
+    async def _translate_list(
+        self,
+        texts: list[str],
+        prompt: str,
+        system_instruction: str,
+        tgt_lang_name: str,
+        context: TranslationContext | None,
+        target: AITarget,
+        actor: dict[str, Any] | None,
+    ) -> list[str]:
+        """Dịch cả lô bằng một cuộc gọi; chỉ dịch từng câu khi kết quả lô sai định dạng."""
+        try:
+            translated = json.loads(await self._ask(prompt, system_instruction, target, actor))
+            if (
+                isinstance(translated, list)
+                and len(translated) == len(texts)
+                and all(isinstance(item, str) and item.strip() for item in translated)
+            ):
+                return translated
+            reason = "không khớp số lượng hoặc kiểu dữ liệu"
+        except json.JSONDecodeError:
+            reason = "không phải JSON"
+        except AICallError as exc:
+            if exc.kind != "truncated":
+                raise self._failed(tgt_lang_name, exc) from exc
+            reason = "bị cắt"
+        except Exception as exc:
+            raise self._failed(tgt_lang_name, exc) from exc
+
+        logger.warning(f"Kết quả dịch theo lô {reason}, chuyển sang dịch từng câu.")
+        instruction = (
+            "Bạn là một dịch giả chuyên nghiệp. Hãy dịch văn bản từ tiếng Việt sang ngôn ngữ đích được yêu cầu. "
+            "Chỉ trả về kết quả dịch trực tiếp, không giải thích, không thêm bất kỳ ký tự hay lời chào nào khác."
+        )
+        if context and context in CONTEXT_PROMPTS:
+            instruction += f"\nNgữ cảnh dịch: {CONTEXT_PROMPTS[context]}"
+        try:
+            return [
+                await self._ask(f"Dịch văn bản sau sang {tgt_lang_name}:\n{text}", instruction, target, actor)
+                for text in texts
+            ]
+        except Exception as exc:
+            raise self._failed(tgt_lang_name, exc) from exc
 
     async def translate_html(
         self,
         html_content: str,
         target_languages: list[str],
-        context: TranslationContext | None = None
+        context: TranslationContext | None = None,
+        actor: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """
         API chuyên dụng dịch nội dung HTML (cho CKEditor), giữ nguyên cấu trúc DOM và định dạng.
-        Sử dụng OmniRoute Gateway gửi toàn bộ HTML cho LLM dịch trực tiếp để bảo toàn cấu trúc thẻ, class, href, src.
+        Gửi toàn bộ HTML cho LLM dịch trực tiếp để bảo toàn cấu trúc thẻ, class, href, src.
         Có hỗ trợ Redis cache và prompt định hướng theo ngữ cảnh (context).
         """
         if not html_content or not html_content.strip():
@@ -379,12 +390,13 @@ class TranslationService:
 
         # Khởi tạo kết quả
         response = {"vi": html_content}
+        target = await resolve_target("translation")
 
         for lang in target_languages:
             if lang == "vi":
                 continue
             # 1. Kiểm tra cache cho toàn bộ chuỗi HTML
-            cached = await self._get_cache(html_content, lang, context)
+            cached = await self._get_cache(html_content, lang, context, target.cache_scope)
             if cached is not None:
                 response[lang] = cached
                 continue
@@ -402,33 +414,12 @@ class TranslationService:
 
             prompt = f"Dịch chuỗi HTML sau sang {tgt_lang_name}:\n{html_content}"
 
-            cache_hit_success = False
             try:
-                translated = await self.ai_service.generate_text(
-                    prompt=prompt,
-                    system_instruction=system_instruction,
-                    temperature=0.0,
-                )
-                translated = translated.strip()
+                translated = await self._ask(prompt, system_instruction, target, actor)
+            except Exception as exc:
+                raise self._failed(lang, exc) from exc
 
-                # Loại bỏ phần bọc ```html hoặc ```
-                if translated.startswith("```"):
-                    lines = translated.splitlines()
-                    if lines[0].startswith("```"):
-                        lines = lines[1:]
-                    if lines and lines[-1].startswith("```"):
-                        lines = lines[:-1]
-                    translated = "\n".join(lines).strip()
-                cache_hit_success = True
-
-            except Exception as e:
-                logger.error(f"Lỗi khi dịch HTML qua AIService ({lang}): {e}")
-                # Fallback: Giữ nguyên HTML gốc nếu lỗi (không cache fallback)
-                translated = html_content
-
-            # 2. Chỉ lưu cache khi AI dịch thành công
-            if cache_hit_success:
-                await self._set_cache(html_content, lang, translated, context)
+            await self._set_cache(html_content, lang, translated, context, target.cache_scope)
             response[lang] = translated
 
         return response

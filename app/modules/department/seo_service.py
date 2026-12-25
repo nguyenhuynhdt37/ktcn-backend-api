@@ -517,9 +517,9 @@ class DepartmentSEOService:
                 system_instruction=system_instruction,
                 temperature=0.2,
                 max_tokens=800,
-                db=db,
+                task="seo",
                 user_id=current_user.id,
-                username=current_user.username
+                username=current_user.username,
             )
             
             clean_response = raw_ai_response.strip()

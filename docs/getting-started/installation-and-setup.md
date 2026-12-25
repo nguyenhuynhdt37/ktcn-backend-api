@@ -94,10 +94,10 @@ cp .env.example .env
 | | `MINIO_SECRET_KEY` | `"minio_password"` | Secret Key truy cập MinIO. |
 | | `MINIO_SECURE` | `false` | Đặt `true` nếu MinIO chạy qua SSL/HTTPS. |
 | | `MINIO_BUCKET` | `"university-media"` | Tên bucket mặc định lưu trữ file ảnh, tài liệu. |
-| **AI Gateway** | `AI_PROVIDER` | `"omniroute"` | Nhà cung cấp AI (`omniroute`, `gemini`, ...). |
-| | `AI_BASE_URL` | `"http://localhost:8090"` | Địa chỉ endpoint AI Gateway (OmniRoute / LiteLLM). |
+| **AI Gateway** | `AI_BASE_URL` | `"http://localhost:8090"` | Địa chỉ endpoint AI Gateway (OmniRoute / LiteLLM). |
 | | `AI_API_KEY` | `"sk-omniroute-secret-key"` | Master Key kết nối OmniRoute AI Gateway. |
-| | `AI_DEFAULT_MODEL`| `"gemini-2.5-flash"` | Model mặc định cho sinh text và SEO tags. |
+| | `AI_DEFAULT_MODEL`| `"gemini-2.5-flash"` | Model dịch bài và SEO khi superadmin chưa chọn kết nối trên trang AI Hub. |
+| | `AI_CREDENTIALS_KEY`| `""` | Khóa Fernet mã hóa các khóa API nhập trên trang AI Hub; thiếu thì trang không cho lưu khóa. Mỗi môi trường dùng một giá trị riêng và cần sao lưu. |
 | **Dịch thuật** | `TRANSLATION_MODEL_NAME` | `"facebook/nllb-200-distilled-1.3B"` | Tên HuggingFace model NLLB dùng cho dịch nội bộ nếu bật chế độ offline. |
 | | `TRANSLATION_DEVICE` | `"auto"` | Thiết bị xử lý (`cpu`, `cuda`, hoặc `auto`). |
 | **Web Push** | `VAPID_PUBLIC_KEY` | `""` | VAPID Public Key cho Web Push Notifications (trình duyệt). |

@@ -164,11 +164,13 @@ class Settings(BaseSettings):
 
     # AI Integration
     GEMINI_API_KEY: str = ""
-    AI_PROVIDER: str = "omniroute"
     AI_BASE_URL: str = "http://localhost:8090"
     AI_API_KEY: str = ""
     AI_DEFAULT_MODEL: str = "gemini-2.5-flash"
     AI_EMBEDDING_MODEL: str = "embedding-model"
+    # Khóa Fernet mã hóa khóa API của các kết nối AI; độc lập với SECRET_KEY.
+    # Nhiều khóa cách nhau bằng dấu phẩy: khóa đầu mã hóa, các khóa sau để giải mã.
+    AI_CREDENTIALS_KEY: str = ""
 
     # Chatbot hỏi đáp thông tin website (Grok qua cổng LiteLLM, dự phòng Groq)
     CHATBOT_MODEL: str = "grok-chat"

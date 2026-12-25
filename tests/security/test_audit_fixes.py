@@ -63,7 +63,9 @@ from app.modules.menu.target_resolver import (
 from app.modules.notification.routers import notification_stream
 from app.modules.setting.schemas import FooterLinkItem, resolve_setting_media_url
 from app.modules.statistics.service import statistics_service
+from app.modules.translation.exceptions import TranslationFailedException
 from app.modules.translation.service import TranslationService
+from app.shared.ai.targets import env_target
 from app.shared.redis import get_redis
 
 
@@ -312,15 +314,13 @@ async def test_ai_hub_playground_redacts_internal_errors(clean_overrides):
     app.dependency_overrides[get_current_user] = lambda: admin
     app.dependency_overrides[get_db] = lambda: _make_mock_db()
 
-    fake_ai = MagicMock()
-    fake_ai.generate_text = AsyncMock(
-        side_effect=httpx.ConnectError("Connection refused to http://10.0.0.99:8090")
-    )
-    fake_ai.generate_embedding = AsyncMock(
-        side_effect=RuntimeError("db password leak")
-    )
+    def refuse(request):
+        raise httpx.ConnectError("Connection refused to http://10.0.0.99:8090")
 
-    with patch("app.shared.ai.get_ai_service", return_value=fake_ai):
+    with (
+        patch("app.shared.ai.client._transport", lambda: httpx.MockTransport(refuse)),
+        patch("app.shared.ai.service.save_call", AsyncMock()) as save_call,
+    ):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://testserver",
@@ -334,10 +334,11 @@ async def test_ai_hub_playground_redacts_internal_errors(clean_overrides):
                 json={"input": "hello", "model": "gemini-embedding-2"},
             )
 
+    assert save_call.await_count == 2
     assert r1.status_code == 503
     assert "10.0.0.99" not in r1.text
-    assert r2.status_code == 500
-    assert "password" not in r2.text
+    assert r2.status_code == 503
+    assert "10.0.0.99" not in r2.text
 
 
 @pytest.mark.asyncio
@@ -668,16 +669,18 @@ async def test_translation_does_not_cache_on_ai_failure():
     svc._get_cache = AsyncMock(return_value=None)
     svc._set_cache = AsyncMock()
 
-    res_text = await svc.translate_text("Xin chào bạn", ["vi", "en"])
-    assert res_text["en"] == "Xin chào bạn"
-    assert svc._set_cache.await_count == 0
-
-    res_batch = await svc.translate_batch(["Xin chào bạn"], ["en"])
-    assert res_batch[0]["en"] == "Xin chào bạn"
-    assert svc._set_cache.await_count == 0
-
-    res_html = await svc.translate_html("<p>Xin chào</p>", ["en"])
-    assert res_html["en"] == "<p>Xin chào</p>"
+    # AI lỗi: báo lỗi thay vì trả lại tiếng Việt như thể đã dịch xong.
+    with patch(
+        "app.modules.translation.service.resolve_target",
+        AsyncMock(return_value=env_target("m")),
+    ):
+        for call in (
+            svc.translate_text("Xin chào bạn", ["vi", "en"]),
+            svc.translate_batch(["Xin chào bạn"], ["en"]),
+            svc.translate_html("<p>Xin chào</p>", ["en"]),
+        ):
+            with pytest.raises(TranslationFailedException):
+                await call
     assert svc._set_cache.await_count == 0
 
 
@@ -1063,29 +1066,27 @@ def test_media_service_uses_lazy_minio_init():
 
 
 @pytest.mark.asyncio
-async def test_save_log_to_db_does_not_commit_caller_session():
-    from app.shared.ai.providers.omniroute import save_log_to_db
+async def test_ai_log_uses_its_own_session():
+    from app.shared.ai.types import AIResult
+    from app.shared.ai.usage import save_call
 
-    caller_db = _make_mock_db()
-    indep_session = _make_mock_db()
-    indep_cm = MagicMock()
-    indep_cm.__aenter__ = AsyncMock(return_value=indep_session)
-    indep_cm.__aexit__ = AsyncMock(return_value=None)
+    session = _make_mock_db()
+    session.scalar = AsyncMock(return_value=None)
+    session_cm = MagicMock()
+    session_cm.__aenter__ = AsyncMock(return_value=session)
+    session_cm.__aexit__ = AsyncMock(return_value=None)
 
-    with patch(
-        "app.shared.ai.providers.omniroute.SessionLocal", return_value=indep_cm
-    ):
-        await save_log_to_db(
-            model="gemini-2.5-flash",
+    with patch("app.shared.ai.usage.SessionLocal", return_value=session_cm):
+        await save_call(
+            env_target("m"),
+            task="playground",
             prompt="hello",
-            response="world",
-            db_session=caller_db,
+            latency_ms=1,
+            result=AIResult("world", "m", 1, 1),
         )
 
-    assert caller_db.commit.await_count == 0
-    assert caller_db.add.call_count == 0
-    assert indep_session.add.call_count == 1
-    assert indep_session.commit.await_count == 1
+    assert session.add.call_count == 1
+    assert session.commit.await_count == 1
 
 
 @pytest.mark.asyncio

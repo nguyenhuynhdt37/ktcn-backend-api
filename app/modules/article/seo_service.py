@@ -623,9 +623,9 @@ class ArticleSEOService:
                 system_instruction=system_instruction,
                 temperature=0.2, # Đảm bảo đầu ra JSON ổn định
                 max_tokens=800,  # Giới hạn token đầu ra để phản hồi nhanh nhất, tránh timeout
-                db=db,
+                task="seo",
                 user_id=current_user.id,
-                username=current_user.username
+                username=current_user.username,
             )
 
             # Làm sạch chuỗi phản hồi từ AI đề phòng có markdown block
@@ -794,9 +794,9 @@ class ArticleSEOService:
                 system_instruction=system_instruction,
                 temperature=0.3,
                 max_tokens=2500,  # Tránh cắt cụt bài viết
-                db=db,
+                task="seo",
                 user_id=current_user.id,
-                username=current_user.username
+                username=current_user.username,
             )
 
             # Làm sạch phản hồi
@@ -872,9 +872,9 @@ class ArticleSEOService:
                 system_instruction=system_instruction,
                 temperature=0.7,
                 max_tokens=3000,
-                db=db,
+                task="seo",
                 user_id=current_user.id,
-                username=current_user.username
+                username=current_user.username,
             )
 
             clean_response = raw_response.strip()
@@ -962,9 +962,9 @@ class ArticleSEOService:
                 system_instruction=system_instruction,
                 temperature=0.3,
                 max_tokens=400,
-                db=db,
+                task="seo",
                 user_id=current_user.id,
-                username=current_user.username
+                username=current_user.username,
             )
 
             summary = raw_response.strip().strip('"\'')

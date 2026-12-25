@@ -246,6 +246,14 @@ async def require_admin(
     return current_user
 
 
+async def require_super_admin(
+    current_user: UserResponse = Depends(get_current_user),
+) -> UserResponse:
+    if current_user.role != "super_admin":
+        raise ForbiddenException(message="Thao tác này chỉ dành cho superadmin")
+    return current_user
+
+
 async def require_faculty_or_admin(
     current_user: UserResponse = Depends(get_current_user),
 ) -> UserResponse:

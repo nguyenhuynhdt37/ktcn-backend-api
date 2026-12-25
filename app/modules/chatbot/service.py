@@ -74,8 +74,7 @@ class ChatbotService:
                 history=history,
                 temperature=0.1,
                 max_tokens=settings.CHATBOT_MAX_OUTPUT_TOKENS,
-                model=settings.CHATBOT_MODEL,
-                db=db,
+                task="chatbot",
             )
         except Exception as exc:  # không lộ chi tiết lỗi cho người dùng
             logger.error(f"Chatbot call failed: {exc!r}")

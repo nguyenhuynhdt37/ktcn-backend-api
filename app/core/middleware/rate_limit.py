@@ -100,9 +100,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return True
         return False
 
-    def _get_limit_for_path(self, path: str) -> tuple[int, int, str]:
+    def _get_limit_for_path(
+        self, path: str, method: str = "POST"
+    ) -> tuple[int, int, str]:
         """
-        Returns (limit, window_ms, limit_category) based on request path.
+        Returns (limit, window_ms, limit_category) based on request path and method.
         """
         # Public media proxy: one page legitimately loads many files
         if path.startswith(f"{settings.API_V1_STR}/portal/media/"):
@@ -119,8 +121,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             limit, window = parse_rate_limit_string(settings.RATE_LIMIT_AUTH)
             return limit, window, "auth"
 
-        # AI & Translation endpoints (expensive)
-        if "/translation" in path or "/ai-hub" in path or "/seo/" in path:
+        # AI & Translation endpoints (expensive). In the AI hub only calls that run a
+        # model count; reading statistics and saving settings do not.
+        if "/ai-hub" in path:
+            is_ai_call = method == "POST" and not path.rstrip("/").endswith(
+                ("/ai-hub/connections", "/ai-hub/connections/models")
+            )
+        else:
+            is_ai_call = "/translation" in path or "/seo/" in path
+        if is_ai_call:
             limit, window = parse_rate_limit_string(settings.RATE_LIMIT_AI)
             return limit, window, "ai"
 
@@ -181,7 +190,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         # 1. Determine rate limit values
-        limit, window_ms, category = self._get_limit_for_path(path)
+        limit, window_ms, category = self._get_limit_for_path(path, request.method)
 
         # 2. Determine Identifier (User ID if logged in, otherwise Client IP)
         # Key theo module (không theo full path) để không thể né bằng cách đổi slug/id.
@@ -253,7 +262,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 content={
                     "error": {
                         "code": "TOO_MANY_REQUESTS",
-                        "message": "Too many requests. Please try again later.",
+                        "message": (
+                            "Bạn thao tác quá nhanh. "
+                            "Vui lòng đợi một phút rồi thử lại."
+                        ),
                         "retry_after_seconds": retry_after_seconds,
                     }
                 },
