@@ -41,6 +41,7 @@ async def list_notifications(
     items, total, unread_count = await notification_service.list_for_user(
         db,
         recipient_id=current_user.id,
+        is_admin=current_user.is_admin,
         page=page,
         page_size=page_size,
         unread_only=unread_only,
@@ -67,6 +68,7 @@ async def unread_count(
     _, _, count = await notification_service.list_for_user(
         db,
         recipient_id=current_user.id,
+        is_admin=current_user.is_admin,
         page=1,
         page_size=1,
         unread_only=False,
@@ -85,6 +87,7 @@ async def mark_notification_read(
         db,
         notification_id=notification_id,
         recipient_id=current_user.id,
+        is_admin=current_user.is_admin,
         lang=lang,
     )
 
