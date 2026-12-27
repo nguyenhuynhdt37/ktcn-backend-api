@@ -9,9 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.department.models import Department, DepartmentTranslation
 from app.modules.language.models import Language
-from app.modules.category.models import Category, CategoryTranslation
-from app.modules.tag.models import Tag, TagTranslation
-from app.modules.staff.models import Staff
 from app.modules.article.schemas.admin import (
     SEOElementIssue,
     SEOElementAnalysis,
@@ -19,6 +16,13 @@ from app.modules.article.schemas.admin import (
     InternalLinkSuggestion,
     GooglePreviewInfo,
     ArticleSEOAnalyzeResponse,
+)
+from app.modules.article.seo_common import (
+    failure_reason,
+    full_url,
+    internal_link_targets,
+    parse_json_object,
+    unit_url,
 )
 from app.modules.department.schemas.admin import DepartmentSEOAnalyzeRequest
 from app.shared.ai import get_ai_service
@@ -319,77 +323,7 @@ class DepartmentSEOService:
         }
 
     async def _get_internal_link_targets(self, db: AsyncSession, lang_code: str) -> List[Dict[str, str]]:
-        """
-        Truy vấn các thực thể liên quan (Categories, Tags, Departments, Staffs) làm link nội bộ.
-        """
-        targets = []
-        try:
-            lang_stmt = select(Language.id).where(Language.code == lang_code, Language.is_active == True)
-            lang_res = await db.execute(lang_stmt)
-            lang_id = lang_res.scalar_one_or_none()
-            if not lang_id:
-                lang_stmt = select(Language.id).where(Language.is_default == True)
-                lang_res = await db.execute(lang_stmt)
-                lang_id = lang_res.scalar_one_or_none()
-
-            # 1. Categories
-            if lang_id:
-                cat_stmt = select(CategoryTranslation.name, CategoryTranslation.slug).join(
-                    Category, Category.id == CategoryTranslation.category_id
-                ).where(
-                    CategoryTranslation.language_id == lang_id,
-                    Category.deleted_at.is_(None),
-                    Category.is_visible.is_(True),
-                    Category.status != "INACTIVE",
-                ).limit(15)
-                cat_res = await db.execute(cat_stmt)
-                for name, slug in cat_res.all():
-                    targets.append({
-                        "name": name,
-                        "url": f"/portal/categories/{slug}",
-                        "type": "Danh mục bài viết"
-                    })
-
-            # 2. Departments (Khoa khác)
-            if lang_id:
-                dep_stmt = select(DepartmentTranslation.name, DepartmentTranslation.slug).join(
-                    Department, Department.id == DepartmentTranslation.department_id
-                ).where(
-                    DepartmentTranslation.language_id == lang_id,
-                    Department.deleted_at.is_(None),
-                    Department.is_active.is_(True),
-                ).limit(15)
-                dep_res = await db.execute(dep_stmt)
-                for name, slug in dep_res.all():
-                    targets.append({
-                        "name": name,
-                        "url": f"/portal/departments/{slug}",
-                        "type": "Bộ môn / Khoa"
-                    })
-
-            # 3. Staffs (Giảng viên / Nhân sự)
-            staff_stmt = select(Staff.full_name, Staff.slug).where(
-                Staff.is_active.is_(True),
-                Staff.is_visible.is_(True),
-                Staff.deleted_at.is_(None),
-            ).limit(15)
-            staff_res = await db.execute(staff_stmt)
-            for full_name, slug in staff_res.all():
-                targets.append({
-                    "name": full_name,
-                    "url": f"/portal/staffs/{slug}",
-                    "type": "Cán bộ / Giảng viên"
-                })
-
-        except Exception as e:
-            logger.error(f"Error fetching internal link targets: {e}")
-            targets = [
-                {"name": "Trang chủ", "url": "/", "type": "Trang chính"},
-                {"name": "Tuyển sinh", "url": "/portal/categories/tuyen-sinh", "type": "Danh mục"},
-                {"name": "Đào tạo", "url": "/portal/categories/dao-tao", "type": "Danh mục"},
-            ]
-        
-        return targets
+        return await internal_link_targets(db, lang_code, include_tags=False)
 
     async def analyze_department_seo(
         self,
@@ -461,7 +395,9 @@ class DepartmentSEOService:
 
         google_title = seo_title or name or "Tiêu đề trang khoa..."
         google_desc = seo_description or description or "Mô tả trang khoa hiển thị trên Google..."
-        google_url = f"https://ktcn.edu.vn/portal/departments/{slug}" if slug else "https://ktcn.edu.vn/portal/departments/slug-khoa"
+        google_url = full_url(
+            unit_url(name, slug or "slug-khoa", dept.unit_type if dept else None, payload.lang)
+        )
         google_preview = GooglePreviewInfo(
             title=google_title[:70] + "..." if len(google_title) > 70 else google_title,
             url=google_url,
@@ -528,7 +464,8 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ TỪ CÁC TRƯỜNG SỨ
             f"Bạn chỉ trả về dữ liệu định dạng JSON hợp lệ. {note}"
         )
 
-        ai_response_json = {}
+        ai_response_json: Dict[str, Any] = {}
+        ai_error: Optional[str] = None
         try:
             raw_ai_response = await ai_service.generate_text(
                 prompt=user_prompt,
@@ -540,30 +477,15 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ TỪ CÁC TRƯỜNG SỨ
                 username=current_user.username,
             )
             
-            clean_response = raw_ai_response.strip()
-            if clean_response.startswith("```"):
-                clean_response = re.sub(r"^```(?:json)?\n", "", clean_response)
-                clean_response = re.sub(r"\n```$", "", clean_response)
-                clean_response = clean_response.strip()
-                
-            ai_response_json = json.loads(clean_response)
-            if not isinstance(ai_response_json, dict):
-                raise ValueError("AI response is not a JSON object")
+            ai_response_json = parse_json_object(raw_ai_response)
         except Exception as e:
             logger.error(f"Failed to fetch/parse Department SEO suggestions: {e}")
-            fallback_suggestions = [f"Khắc phục lỗi: {issue.message}" for issue in rules_result.get("issues", [])]
-            if not fallback_suggestions:
-                fallback_suggestions = ["Trang giới thiệu khoa đã tối ưu SEO khá tốt."]
-            ai_response_json = {
-                "suggestions": fallback_suggestions,
-                "generated_seo_title": seo_title or name,
-                "generated_meta_description": seo_description or description,
-                "focus_keywords": [focus_keyword] if focus_keyword else [],
-                "internal_links": []
-            }
+            ai_error = failure_reason(e)
 
         clean_seo_answer(ai_response_json)
-        suggestions_list = ai_response_json["suggestions"] or ["Cân nhắc tối ưu hóa các trường thông tin."]
+        suggestions_list = ai_response_json["suggestions"]
+        if not suggestions_list and not ai_error:
+            suggestions_list = ["Cân nhắc tối ưu hóa các trường thông tin."]
         
         internal_links_list = []
         internal_urls = {item["url"] for item in internal_targets}
@@ -592,7 +514,8 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ TỪ CÁC TRƯỜNG SỨ
             generated_meta_description=gen_meta_desc,
             focus_keywords=ai_response_json.get("focus_keywords", []) or [],
             internal_links=internal_links_list,
-            google_preview=google_preview
+            google_preview=google_preview,
+            ai_error=ai_error,
         )
 
 

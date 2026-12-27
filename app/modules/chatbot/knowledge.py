@@ -17,6 +17,8 @@ _PAGES = {
     "postgraduate": {"vi": "/dao-tao/sau-dai-hoc/{slug}", "en": "/academics/postgraduate/{slug}"},
     "staff": {"vi": "/nhan-su/{slug}", "en": "/staffs/{slug}"},
     "article": {"vi": "/{slug}", "en": "/{slug}"},
+    "category": {"vi": "/tim-kiem?category_slug={slug}", "en": "/search?category_slug={slug}"},
+    "tag": {"vi": "/tim-kiem?tag_slug={slug}", "en": "/search?tag_slug={slug}"},
 }
 
 

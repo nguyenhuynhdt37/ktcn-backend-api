@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # Optional: pin the single header your edge proxy sets (e.g. "cf-connecting-ip").
     CLIENT_IP_HEADER: str = ""
 
+    # Địa chỉ website công khai, dùng cho phần xem trước kết quả Google.
+    PUBLIC_SITE_URL: str = "https://ktcn.itup.io.vn"
+
     # Các site frontend cần làm mới cache sau khi admin đổi nội dung, dạng JSON:
     # [{"url": "http://frontend:3000/api/revalidate", "token": "<REVALIDATION_TOKEN>"}]
     # Để trống nếu không dùng (frontend sẽ tự làm mới theo chu kỳ cache).

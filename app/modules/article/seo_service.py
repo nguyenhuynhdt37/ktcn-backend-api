@@ -2,12 +2,14 @@ import json
 import re
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Comment
 from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.modules.article.models import Article, ArticleTranslation
 from app.modules.article.schemas.admin import (
     ArticleGenerateByIdeaRequest,
@@ -24,13 +26,18 @@ from app.modules.article.schemas.admin import (
     SEOElementAnalysis,
     SEOElementIssue,
 )
+from app.modules.article.seo_common import (
+    SEOAssistantException,
+    failure_reason,
+    full_url,
+    internal_link_targets,
+    parse_json_object,
+)
 from app.modules.article.service import slugify
-from app.modules.category.models import Category, CategoryTranslation
-from app.modules.department.models import Department, DepartmentTranslation
+from app.modules.chatbot.knowledge import page_url
 from app.modules.language.models import Language
-from app.modules.staff.models import Staff
-from app.modules.tag.models import Tag, TagTranslation
 from app.shared.ai import get_ai_service
+from app.shared.ai.errors import AICallError
 from app.shared.security.ai_output import (
     clean_ai_html,
     clean_ai_text,
@@ -321,13 +328,14 @@ class ArticleSEOService:
         link_score = 15
         links = preprocessed.get("links", [])
 
+        site_host = urlsplit(settings.PUBLIC_SITE_URL).netloc
         internal_link_count = 0
         external_link_count = 0
 
         for link in links:
             url = link.get("url", "").lower()
             # Liên kết nội bộ nếu bắt đầu bằng / hoặc chứa tên miền chính
-            if url.startswith("/") or "ktcn.edu.vn" in url or "localhost" in url:
+            if url.startswith("/") or site_host in url or "localhost" in url:
                 internal_link_count += 1
             else:
                 external_link_count += 1
@@ -403,99 +411,7 @@ class ArticleSEOService:
         }
 
     async def _get_internal_link_targets(self, db: AsyncSession, lang_code: str) -> list[dict[str, str]]:
-        """
-        Truy vấn nhanh các thực thể chính trong DB để cung cấp danh sách link nội bộ tiềm năng cho AI so khớp.
-        """
-        targets = []
-        try:
-            # 1. Tìm language_id tương ứng
-            lang_stmt = select(Language.id).where(Language.code == lang_code, Language.is_active == True)
-            lang_res = await db.execute(lang_stmt)
-            lang_id = lang_res.scalar_one_or_none()
-            if not lang_id:
-                # Dự phòng ngôn ngữ mặc định
-                lang_stmt = select(Language.id).where(Language.is_default == True)
-                lang_res = await db.execute(lang_stmt)
-                lang_id = lang_res.scalar_one_or_none()
-
-            # 2. Truy vấn Categories
-            if lang_id:
-                cat_stmt = select(CategoryTranslation.name, CategoryTranslation.slug).join(
-                    Category, Category.id == CategoryTranslation.category_id
-                ).where(
-                    CategoryTranslation.language_id == lang_id,
-                    Category.deleted_at.is_(None),
-                    Category.is_visible.is_(True),
-                    Category.status != "INACTIVE",
-                ).limit(15)
-                cat_res = await db.execute(cat_stmt)
-                for name, slug in cat_res.all():
-                    targets.append({
-                        "name": name,
-                        "url": f"/portal/categories/{slug}",
-                        "type": "Danh mục bài viết"
-                    })
-
-            # 3. Truy vấn Tags
-            if lang_id:
-                tag_stmt = select(TagTranslation.name, TagTranslation.slug).join(
-                    Tag, Tag.id == TagTranslation.tag_id
-                ).where(
-                    TagTranslation.language_id == lang_id,
-                    Tag.deleted_at.is_(None),
-                    Tag.is_active.is_(True),
-                ).limit(15)
-                tag_res = await db.execute(tag_stmt)
-                for name, slug in tag_res.all():
-                    targets.append({
-                        "name": name,
-                        "url": f"/portal/tags/{slug}",
-                        "type": "Thẻ bài viết"
-                    })
-
-            # 4. Truy vấn Departments (Khoa / Phòng ban)
-            if lang_id:
-                dep_stmt = select(DepartmentTranslation.name, DepartmentTranslation.slug).join(
-                    Department, Department.id == DepartmentTranslation.department_id
-                ).where(
-                    DepartmentTranslation.language_id == lang_id,
-                    Department.deleted_at.is_(None),
-                    Department.is_active.is_(True),
-                ).limit(15)
-                dep_res = await db.execute(dep_stmt)
-                for name, slug in dep_res.all():
-                    targets.append({
-                        "name": name,
-                        "url": f"/portal/departments/{slug}",
-                        "type": "Bộ môn / Khoa"
-                    })
-
-            # 5. Truy vấn Staffs (Giảng viên / Nhân sự)
-            # Staff full_name và slug nằm trực tiếp ở bảng Staff
-            staff_stmt = select(Staff.full_name, Staff.slug).where(
-                Staff.is_active.is_(True),
-                Staff.is_visible.is_(True),
-                Staff.deleted_at.is_(None),
-            ).limit(15)
-            staff_res = await db.execute(staff_stmt)
-            for full_name, slug in staff_res.all():
-                targets.append({
-                    "name": full_name,
-                    "url": f"/portal/staffs/{slug}",
-                    "type": "Cán bộ / Giảng viên"
-                })
-
-        except Exception as e:
-            logger.error(f"Error fetching internal link targets: {e}")
-            # Danh sách dự phòng cứng nếu có lỗi DB
-            targets = [
-                {"name": "Trang chủ", "url": "/", "type": "Trang chính"},
-                {"name": "Tuyển sinh", "url": "/portal/categories/tuyen-sinh", "type": "Danh mục"},
-                {"name": "Đào tạo", "url": "/portal/categories/dao-tao", "type": "Danh mục"},
-                {"name": "Giới thiệu khoa", "url": "/portal/departments/gioi-thieu", "type": "Khoa"},
-            ]
-
-        return targets
+        return await internal_link_targets(db, lang_code, include_tags=True)
 
     async def analyze_article(
         self,
@@ -575,7 +491,7 @@ class ArticleSEOService:
         # Chuẩn bị Google Preview
         google_title = seo_title or title or "Tiêu đề bài viết..."
         google_desc = seo_description or excerpt or "Mô tả bài viết hiển thị trên Google..."
-        google_url = f"https://ktcn.edu.vn/portal/articles/{slug}" if slug else "https://ktcn.edu.vn/portal/articles/slug-bai-viet"
+        google_url = full_url(page_url("article", slug or "slug-bai-viet", payload.lang))
         google_preview = GooglePreviewInfo(
             title=google_title[:70] + "..." if len(google_title) > 70 else google_title,
             url=google_url,
@@ -645,7 +561,8 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
             f"Bạn chỉ trả về dữ liệu định dạng JSON hợp lệ. {note}"
         )
 
-        ai_response_json = {}
+        ai_response_json: dict[str, Any] = {}
+        ai_error: str | None = None
         try:
             # Gọi trực tiếp qua AIService
             raw_ai_response = await ai_service.generate_text(
@@ -658,38 +575,17 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
                 username=current_user.username,
             )
 
-            # Làm sạch chuỗi phản hồi từ AI đề phòng có markdown block
-            clean_response = raw_ai_response.strip()
-            if clean_response.startswith("```"):
-                clean_response = re.sub(r"^```(?:json)?\n", "", clean_response)
-                clean_response = re.sub(r"\n```$", "", clean_response)
-                clean_response = clean_response.strip()
-
-            ai_response_json = json.loads(clean_response)
-            if not isinstance(ai_response_json, dict):
-                raise ValueError("AI response is not a JSON object")
+            ai_response_json = parse_json_object(raw_ai_response)
             logger.info("Successfully parsed SEO Assistant response from AI Hub.")
         except Exception as e:
-            logger.error(f"Failed to fetch or parse SEO suggestions from AI Hub: {e}. Falling back to Rule Engine suggestions.")
-            # Tạo fallback tự động từ kết quả Rule Engine
-            fallback_suggestions = []
-            for issue in rules_result.get("issues", []):
-                fallback_suggestions.append(f"Khắc phục lỗi: {issue.message}")
-            if not fallback_suggestions:
-                fallback_suggestions = ["Bài viết của bạn đã tối ưu SEO khá tốt. Hãy tiếp tục phát huy!"]
-
-            ai_response_json = {
-                "suggestions": fallback_suggestions,
-                "generated_seo_title": seo_title or title or "",
-                "generated_meta_description": seo_description or excerpt or "",
-                "focus_keywords": [focus_keyword] if focus_keyword else [],
-                "internal_links": []
-            }
+            # Điểm và lỗi do hệ thống tự chấm vẫn dùng được, nên chỉ báo phần AI bị thiếu.
+            logger.error(f"Failed to fetch or parse SEO suggestions from AI Hub: {e}")
+            ai_error = failure_reason(e)
 
         # 7. Tổng hợp kết quả trả về khớp chính xác với ArticleSEOAnalyzeResponse Schema
         clean_seo_answer(ai_response_json)
         suggestions_list = ai_response_json["suggestions"]
-        if not suggestions_list:
+        if not suggestions_list and not ai_error:
             suggestions_list = ["Cân nhắc tối ưu hóa độ dài tiêu đề và mô tả theo khuyến nghị của Google."]
 
         internal_links_list = []
@@ -714,7 +610,8 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
             generated_meta_description=gen_meta_desc,
             focus_keywords=ai_response_json.get("focus_keywords", []),
             internal_links=internal_links_list,
-            google_preview=google_preview
+            google_preview=google_preview,
+            ai_error=ai_error,
         )
 
     def _truncate_seo_string(self, text: str, max_len: int) -> str:
@@ -834,12 +731,13 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
                 internal_links=[item["url"] for item in internal_targets],
                 images=base64_map,
             )
+            if not final_content.strip():
+                raise AICallError("empty")
             return ArticleSEORewriteResponse(content=final_content)
 
         except Exception as e:
             logger.error(f"Failed to rewrite article using AI Hub: {e}")
-            # Fallback: Trả về nội dung gốc nếu lỗi
-            return ArticleSEORewriteResponse(content=payload.content)
+            raise SEOAssistantException(failure_reason(e)) from e
 
     async def generate_by_idea(
         self,
@@ -903,13 +801,9 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
                 username=current_user.username,
             )
 
-            clean_response = raw_response.strip()
-            if clean_response.startswith("```"):
-                clean_response = re.sub(r"^```(?:json)?\n", "", clean_response)
-                clean_response = re.sub(r"\n```$", "", clean_response)
-                clean_response = clean_response.strip()
-
-            data = json.loads(clean_response)
+            data = parse_json_object(raw_response)
+            if not data.get("title") or not data.get("content"):
+                raise ValueError("AI response has no title or content")
 
             # Đảm bảo slug chuẩn URL nếu AI trả về không chuẩn
             slug_val = data.get("slug", "")
@@ -923,10 +817,10 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
 
             allowed = find_links(payload.idea)
             return ArticleGenerateByIdeaResponse(
-                title=clean_ai_text(data.get("title", "Bài viết mới"), allowed),
-                excerpt=clean_ai_text(data.get("excerpt", "Tóm tắt bài viết"), allowed),
+                title=clean_ai_text(data["title"], allowed),
+                excerpt=clean_ai_text(data.get("excerpt", ""), allowed),
                 content=clean_ai_html(
-                    data.get("content", "<p>Nội dung đang được cập nhật...</p>"),
+                    data["content"],
                     source="",
                     typed_links=allowed,
                 ),
@@ -937,15 +831,7 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
 
         except Exception as e:
             logger.error(f"Failed to generate article from idea using AI Hub: {e}")
-            title_fallback = f"Bài viết về: {payload.idea[:40]}..."
-            return ArticleGenerateByIdeaResponse(
-                title=title_fallback,
-                excerpt=payload.idea[:120],
-                content=f"<p>Ý tưởng: {payload.idea}</p><p>Hệ thống không thể kết nối tới AI để tự động tạo bài viết tại thời điểm này. Vui lòng thử lại sau.</p>",
-                seo_title=title_fallback,
-                seo_description=payload.idea[:120],
-                slug=slugify(title_fallback)
-            )
+            raise SEOAssistantException(failure_reason(e)) from e
 
     async def summarize_article(
         self,
@@ -1001,6 +887,8 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
             )
 
             summary = clean_ai_text(unwrap_data(raw_response)).strip('"\'')
+            if not summary:
+                raise AICallError("empty")
 
             # Loại bỏ dấu ba chấm ở cuối nếu AI sinh ra
             if summary.endswith("..."):
@@ -1029,11 +917,7 @@ CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ):
 
         except Exception as e:
             logger.error(f"Failed to summarize article content using AI Hub: {e}")
-            fallback_words = clean_text.split()[:max_words]
-            fallback_text = " ".join(fallback_words)
-            if fallback_text and fallback_text[-1] not in ['.', '!', '?']:
-                fallback_text += "."
-            return ArticleSummaryResponse(summary=fallback_text)
+            raise SEOAssistantException(failure_reason(e)) from e
 
 
 # Khởi tạo instance toàn cục

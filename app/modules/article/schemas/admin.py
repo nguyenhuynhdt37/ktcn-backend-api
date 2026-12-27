@@ -193,6 +193,7 @@ class ArticleSEOAnalyzeResponse(BaseModel):
     focus_keywords: list[str] = Field(default=[], description="Gợi ý các từ khóa phụ liên quan từ AI")
     internal_links: list[InternalLinkSuggestion] = Field(default=[], description="Gợi ý chèn internal link")
     google_preview: GooglePreviewInfo = Field(..., description="Thông tin preview kết quả tìm kiếm Google")
+    ai_error: Optional[str] = Field(default=None, description="Lý do không có gợi ý từ AI; điểm và lỗi vẫn do hệ thống chấm")
 
 
 class ArticleSEORewriteRequest(BaseModel):
