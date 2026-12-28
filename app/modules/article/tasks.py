@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import SessionLocal
+from app.core.revalidation import revalidation_service
 from app.modules.article.models import Article, ArticleStatus, ArticleTranslation
 from app.modules.auth.models import User
 
@@ -41,6 +42,8 @@ async def auto_publish_scheduled_articles() -> None:
                 .options(
                     selectinload(Article.translations).selectinload(ArticleTranslation.language)
                 )
+                # Hai tiến trình chạy cùng lúc thì mỗi bài chỉ được đăng một lần.
+                .with_for_update(skip_locked=True)
             )
             res = await db.execute(stmt)
             articles = list(res.scalars().all())
@@ -49,7 +52,7 @@ async def auto_publish_scheduled_articles() -> None:
                 return
 
             # 2. Lấy user hệ thống (chọn tài khoản superadmin làm đại diện cho hệ thống)
-            user_stmt = select(User).where(User.username == "nguyenhuynhdt37@gmail.com")
+            user_stmt = select(User).where(User.username == "superadmin")
             user_res = await db.execute(user_stmt)
             system_user = user_res.scalars().first()
 
@@ -79,6 +82,7 @@ async def auto_publish_scheduled_articles() -> None:
                     )
 
             await db.commit()
+            revalidation_service.schedule()
             logger.info(f"[Scheduler] Đã tự động xuất bản thành công {len(articles)} bài viết lên lịch.")
         except Exception as ex:
             await db.rollback()
@@ -108,12 +112,9 @@ def start_chatbot_index_scheduler() -> AsyncIOScheduler:
     return scheduler
 
 
-async def start_article_scheduler_task() -> None:
-    """
-    Khởi chạy scheduler quản lý các tác vụ của module Article.
-    """
+def start_article_scheduler() -> AsyncIOScheduler:
+    """Đăng bài đến hẹn ngay khi khởi động rồi mỗi phút một lần. Nơi gọi phải shutdown() khi ứng dụng dừng."""
     scheduler = AsyncIOScheduler()
-    # Thêm job chạy định kỳ mỗi 1 phút (60 giây)
-    scheduler.add_job(auto_publish_scheduled_articles, "interval", minutes=1)
+    scheduler.add_job(auto_publish_scheduled_articles, "interval", minutes=1, next_run_time=datetime.now(UTC))
     scheduler.start()
-    logger.info("[Scheduler] Đã khởi động APScheduler cho module Article thành công (quét mỗi 1 phút).")
+    return scheduler

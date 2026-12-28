@@ -178,12 +178,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     async with SessionLocal() as db:
         await statistics_service.init_statistics(db)
 
-    # Startup: Keep the chatbot's article index in sync
-    from app.modules.article.tasks import start_chatbot_index_scheduler
+    # Startup: Publish scheduled articles and keep the chatbot's article index in sync
+    from app.modules.article.tasks import start_article_scheduler, start_chatbot_index_scheduler
 
+    article_scheduler = start_article_scheduler()
     chatbot_index_scheduler = start_chatbot_index_scheduler()
 
     yield
+    article_scheduler.shutdown(wait=False)
     chatbot_index_scheduler.shutdown(wait=False)
     # Shutdown: Clean up connections
     await close_redis()
