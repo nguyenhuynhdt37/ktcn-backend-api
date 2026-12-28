@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     MAX_CONTENT_LENGTH: int = 10 * 1024 * 1024  # 10MB limit
     RATE_LIMIT_GLOBAL: str = "100/minute"
     RATE_LIMIT_AUTH: str = "5/minute"
+    # Mỗi lần tải trang quản trị gọi /auth/refresh một lần, và cả trường có thể chung một IP.
+    RATE_LIMIT_REFRESH: str = "120/minute"
     RATE_LIMIT_AI: str = "10/minute"
     RATE_LIMIT_MEDIA: str = "600/minute"
 

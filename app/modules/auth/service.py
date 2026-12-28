@@ -31,6 +31,9 @@ from app.modules.auth.schemas import (
 )
 from app.modules.category.models import Category
 
+# Khoảng thời gian một refresh token vừa được đổi vẫn dùng lại được.
+REFRESH_REUSE_GRACE = timedelta(seconds=30)
+
 
 def hash_token(token: str) -> str:
     """Hash token before storing in database for security"""
@@ -153,7 +156,7 @@ class AuthService:
         if not rt:
             raise UnauthorizedException(message="Token làm mới không tồn tại", error_code="INVALID_REFRESH_TOKEN")
 
-        if rt.is_revoked:
+        if rt.is_revoked and not await self._was_just_rotated(db, rt):
             await self.logout_all(db, rt.user_id)
             raise UnauthorizedException(message="Token đã bị thu hồi", error_code="REVOKED_TOKEN")
 
@@ -189,6 +192,22 @@ class AuthService:
         await db.commit()
 
         return Token(access_token=access_token), new_raw_refresh_token
+
+    async def _was_just_rotated(self, db: AsyncSession, token: RefreshToken) -> bool:
+        """
+        Token vừa được đổi và phiên mới vẫn còn hiệu lực. Xảy ra khi hai tab cùng làm mới,
+        hoặc khi trang bị tải lại trước lúc trình duyệt nhận cookie mới.
+        """
+        result = await db.execute(
+            select(RefreshToken.created_at, RefreshToken.is_revoked)
+            .where(RefreshToken.parent_token_id == token.id)
+        )
+        children = result.all()
+        if all(child.is_revoked for child in children):
+            return False
+        # Tính từ lần đổi đầu tiên để không gia hạn mãi được.
+        rotated_at = min(child.created_at for child in children)
+        return datetime.now(UTC) - rotated_at <= REFRESH_REUSE_GRACE
 
     async def logout(self, db: AsyncSession, raw_refresh_token: str):
         token_hash = hash_token(raw_refresh_token)

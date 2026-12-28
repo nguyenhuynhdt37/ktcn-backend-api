@@ -111,11 +111,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             limit, window = parse_rate_limit_string(settings.RATE_LIMIT_MEDIA)
             return limit, window, "media"
 
+        # Session refresh carries an unguessable token, so it needs no password-guessing limit
+        if "/auth/refresh" in path:
+            limit, window = parse_rate_limit_string(settings.RATE_LIMIT_REFRESH)
+            return limit, window, "refresh"
+
         # Auth endpoints
         if (
             "/auth/login" in path
             or "/auth/register" in path
-            or "/auth/refresh" in path
             or "/profile/password" in path
         ):
             limit, window = parse_rate_limit_string(settings.RATE_LIMIT_AUTH)

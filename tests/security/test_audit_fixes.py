@@ -727,7 +727,10 @@ async def test_health_endpoint_redacts_internal_errors(clean_overrides):
 async def test_rate_limiter_guards_and_lua_uniqueness():
     mw = RateLimitMiddleware(app=MagicMock())
     assert ":seq" in SLIDING_WINDOW_SCRIPT
-    assert mw._get_limit_for_path("/api/v1/auth/refresh")[2] == "auth"
+    assert mw._get_limit_for_path("/api/v1/auth/login")[2] == "auth"
+    # Tải lại trang quản trị không được tính chung với số lần thử mật khẩu.
+    limit, _, category = mw._get_limit_for_path("/api/v1/auth/refresh")
+    assert category == "refresh" and limit >= 60
     assert mw._get_limit_for_path("/api/v1/admin/profile/password")[2] == "auth"
 
     no_sub_token = create_access_token(subject="user-1")
