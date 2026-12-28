@@ -181,6 +181,11 @@ def build_article_resolved_before_validation(data: Any) -> Any:
         "tags": resolved_tags,
         "is_translated": is_translated,
         "translations": translations_dict,
+        "alternate_slugs": {
+            code: item["slug"]
+            for code, item in translations_dict.items()
+            if item["title"] and item["slug"]
+        },
         
         # Flat fields fallback cho Portal
         "title": safe_getattr(data, "title", ""),

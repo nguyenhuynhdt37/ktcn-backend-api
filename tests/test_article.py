@@ -327,3 +327,18 @@ async def test_restore_article_api(client: AsyncClient, admin_headers: dict, db_
     # Lấy lại chi tiết bài viết (Admin) -> Mong đợi 200 (do đã được khôi phục thành công)
     get_res = await client.get(f"/api/v1/admin/articles/{art_id}", headers=admin_headers)
     assert get_res.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("english", [None, "<p>English</p>"])
+async def test_portal_detail_names_the_slug_of_each_translation(client, db_session, english):
+    from tests.article_chunk_helpers import add_article, delete_added_articles
+
+    try:
+        article = await add_article(db_session, "<p>Tiếng Việt</p>", english)
+        res = await client.get(f"/api/v1/portal/articles/{article.slug['vi']}", params={"lang": "vi"})
+        assert res.status_code == 200
+        expected = {"vi": article.slug["vi"], **({"en": article.slug["en"]} if english else {})}
+        assert res.json()["alternate_slugs"] == expected
+    finally:
+        await delete_added_articles(db_session)
