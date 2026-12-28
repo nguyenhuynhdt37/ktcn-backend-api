@@ -279,7 +279,7 @@ class ArticleStatsResponse(BaseModel):
     draft_count: int
     archived_count: int
     trash_count: int
-    total_views_this_month: int
+    total_views: int
 
 
 class ArticleAttributesUpdateRequest(BaseModel):

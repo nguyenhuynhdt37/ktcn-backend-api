@@ -780,17 +780,9 @@ class ArticleService:
         res_trash = await db.execute(stmt_trash)
         trash_count = res_trash.scalar() or 0
 
-        # 3. Tính tổng lượt xem của các bài viết được xuất bản trong tháng hiện tại
-        now = datetime.now(UTC)
-        start_of_month = datetime(now.year, now.month, 1, tzinfo=UTC)
-
-        stmt_views = (
-            select(func.sum(Article.view_count))
-            .where(
-                Article.deleted_at == None,
-                Article.published_at >= start_of_month,
-                *scope_cond,
-            )
+        # 3. Tổng lượt xem. Không có số theo tháng vì lượt xem chỉ lưu dạng cộng dồn trên từng bài.
+        stmt_views = select(func.sum(Article.view_count)).where(
+            Article.deleted_at == None, *scope_cond
         )
         res_views = await db.execute(stmt_views)
         total_views = res_views.scalar() or 0
@@ -801,7 +793,7 @@ class ArticleService:
             draft_count=status_counts.get(ArticleStatus.DRAFT, 0),
             archived_count=status_counts.get(ArticleStatus.ARCHIVED, 0),
             trash_count=trash_count,
-            total_views_this_month=total_views
+            total_views=total_views
         )
 
     async def update_article_attributes(

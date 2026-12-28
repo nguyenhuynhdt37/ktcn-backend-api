@@ -65,8 +65,12 @@ from app.modules.setting.schemas import FooterLinkItem, resolve_setting_media_ur
 from app.modules.statistics.service import statistics_service
 from app.modules.translation.exceptions import TranslationFailedException
 from app.modules.translation.service import TranslationService
+from app.shared.ai.service import AIService
 from app.shared.ai.targets import env_target
 from app.shared.redis import get_redis
+
+# conftest thay hàm này bằng hàm giả ở mọi test; giữ bản thật cho test cần đi tới lớp mạng.
+_REAL_GENERATE_TEXT = AIService.generate_text
 
 
 def _make_user_response(
@@ -319,6 +323,11 @@ async def test_ai_hub_playground_redacts_internal_errors(clean_overrides):
 
     with (
         patch("app.shared.ai.client._transport", lambda: httpx.MockTransport(refuse)),
+        patch(
+            "app.modules.ai_hub.routers.admin.config_service.saved_target",
+            AsyncMock(return_value=env_target("gemini-flash")),
+        ),
+        patch.object(AIService, "generate_text", _REAL_GENERATE_TEXT),
         patch("app.shared.ai.service.save_call", AsyncMock()) as save_call,
     ):
         async with httpx.AsyncClient(
@@ -484,6 +493,8 @@ async def test_bulk_update_status_handles_translations_and_reverts_on_log_error(
     art_ok = SimpleNamespace(
         id=uuid.uuid4(),
         author_id=admin.id,
+        category_id=uuid.uuid4(),
+        is_draft=False,
         status=ArticleStatus.PUBLISHED,
         published_at=datetime.now(UTC),
         last_edited_at=None,
@@ -495,6 +506,8 @@ async def test_bulk_update_status_handles_translations_and_reverts_on_log_error(
     art_fail = SimpleNamespace(
         id=uuid.uuid4(),
         author_id=admin.id,
+        category_id=uuid.uuid4(),
+        is_draft=False,
         status=ArticleStatus.PUBLISHED,
         published_at=datetime.now(UTC),
         last_edited_at=None,
