@@ -388,6 +388,7 @@ class StaffService:
     async def update_staff(self, db: AsyncSession, staff_id: uuid.UUID, data: StaffUpdate) -> Staff:
         staff = await self.get_staff(db, staff_id)
         lang_map = await self.get_language_map(db)
+        sent = data.model_fields_set  # có gửi null là xóa giá trị, không gửi là giữ nguyên
 
         # Kiểm tra validation của department_id mới trước
         new_dept_id = staff.department_id
@@ -403,14 +404,14 @@ class StaffService:
                 raise BadRequestException("Chức vụ được chọn không hợp lệ")
             staff.position_id = data.position_id
 
-        if data.academic_title_id is not None:
+        if "academic_title_id" in sent:
             if data.academic_title_id:
                 title = await db.get(AcademicTitle, data.academic_title_id)
                 if not title or title.deleted_at is not None:
                     raise BadRequestException("Học hàm được chọn không hợp lệ")
             staff.academic_title_id = data.academic_title_id
 
-        if data.degree_id is not None:
+        if "degree_id" in sent:
             if data.degree_id:
                 deg = await db.get(Degree, data.degree_id)
                 if not deg or deg.deleted_at is not None:
@@ -434,21 +435,21 @@ class StaffService:
                 slug = f"{base_slug}-{uuid.uuid4().hex[:4]}"
             staff.slug = slug
 
-        if data.english_name is not None:
+        if "english_name" in sent:
             staff.english_name = data.english_name
-        if data.date_of_birth is not None:
+        if "date_of_birth" in sent:
             staff.date_of_birth = data.date_of_birth
-        if data.gender is not None:
+        if "gender" in sent:
             staff.gender = data.gender
-        if data.avatar_object_key is not None:
+        if "avatar_object_key" in sent:
             staff.avatar_object_key = data.avatar_object_key
-        if data.email is not None:
+        if "email" in sent:
             staff.email = data.email
-        if data.phone is not None:
+        if "phone" in sent:
             staff.phone = data.phone
-        if data.website is not None:
+        if "website" in sent:
             staff.website = data.website
-        if data.office is not None:
+        if "office" in sent:
             staff.office = data.office
 
         # Xử lý sort_order và department_id
@@ -484,13 +485,13 @@ class StaffService:
             staff.profile_status = data.profile_status
         if data.is_visible is not None:
             staff.is_visible = data.is_visible
-        if data.note is not None:
+        if "note" in sent:
             staff.note = data.note
-        if data.source_type is not None:
+        if "source_type" in sent:
             staff.source_type = data.source_type
-        if data.source_note is not None:
+        if "source_note" in sent:
             staff.source_note = data.source_note
-        if data.source_file_id is not None:
+        if "source_file_id" in sent:
             staff.source_file_id = data.source_file_id
 
         if data.translations is not None:

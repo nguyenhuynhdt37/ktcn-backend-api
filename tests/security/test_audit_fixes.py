@@ -580,6 +580,9 @@ async def test_target_resolver_handles_translated_category_and_article():
         id=uuid.uuid4(),
         status=ArticleStatus.PUBLISHED,
         deleted_at=None,
+        is_draft=False,
+        publish_at=None,
+        expire_at=None,
         translations=[
             SimpleNamespace(
                 language=SimpleNamespace(code="vi"),

@@ -44,7 +44,8 @@ def create_access_token(
     to_encode = {
         "exp": int(expire.timestamp()),
         "sub": str(subject),
-        "iat": int(datetime.now(UTC).timestamp()),
+        # Giữ phần lẻ của giây: token cấp ngay trước lúc đổi mật khẩu phải bị coi là cũ.
+        "iat": datetime.now(UTC).timestamp(),
     }
 
     return jwt.encode(

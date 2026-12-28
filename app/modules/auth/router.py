@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import (
+    BadRequestException,
     ForbiddenException,
     TooManyRequestsException,
     UnauthorizedException,
@@ -543,6 +544,8 @@ async def lock_user(
     """
     Khoá tài khoản người dùng.
     """
+    if current_user.id == user_id:
+        raise BadRequestException("Bạn không thể tự khóa tài khoản của mình")
     await require_managed_account(db, current_user, user_id)
     result = await auth_service.lock_user(db, user_id)
     await log_action(db, current_user, "USER_LOCKED", "user", user_id, None, request)

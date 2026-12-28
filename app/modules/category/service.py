@@ -501,9 +501,9 @@ class CategoryService:
     # ──────────────────────────────────────────
 
     async def get_category_tree(
-        self, db: AsyncSession, with_article_count: bool = False, only_has_articles: bool = False, lang: str = "vi"
+        self, db: AsyncSession, with_article_count: bool = False, only_has_articles: bool = False, lang: str = "vi", public: bool = False
     ) -> list[CategoryNode]:
-        """Lấy toàn bộ cây danh mục phục vụ render phân cấp."""
+        """Lấy cây danh mục. `public` chỉ giữ nhánh đang hiển thị và chỉ đếm bài người đọc xem được."""
         await self._ensure_seo_columns(db)
         
         # Nếu yêu cầu chỉ lấy chuyên mục có bài viết, bắt buộc bật đếm tin
@@ -517,13 +517,14 @@ class CategoryService:
         result = await db.execute(query)
         items = list(result.scalars().all())
 
-        # Tính toán article_count cho mỗi category (đếm tất cả bài viết chưa bị soft delete)
+        # Tính toán article_count cho mỗi category
         from app.modules.article.models import Article
+        from app.modules.article.repositories.query_builder import public_article_conditions
         from sqlalchemy import func
         counts_query = (
             select(Article.category_id, func.count(Article.id))
             .where(
-                Article.deleted_at.is_(None)
+                *(public_article_conditions(datetime.now(UTC)) if public else [Article.deleted_at.is_(None)])
             )
             .group_by(Article.category_id)
         )
@@ -535,6 +536,14 @@ class CategoryService:
             self._apply_translation(item, lang=lang)
 
         root_nodes = self._build_tree(items)
+        if public:
+            def _visible_nodes(nodes: list[CategoryNode]) -> list[CategoryNode]:
+                kept = [node for node in nodes if node.is_visible]
+                for node in kept:
+                    node.children = _visible_nodes(node.children)
+                return kept
+
+            root_nodes = _visible_nodes(root_nodes)
 
         # Tiến hành cắt tỉa đệ quy nếu only_has_articles = True
         if only_has_articles:

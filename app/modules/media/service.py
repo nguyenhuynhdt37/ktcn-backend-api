@@ -73,6 +73,10 @@ COLLABORATOR_ALLOWED_MEDIA_TYPES = frozenset({
     "audio/webm",
 })
 
+# Chỉ mở các định dạng ảnh web. Để Pillow tự đoán thì tệp EPS khai là ảnh sẽ được
+# chuyển cho Ghostscript, tức là chạy mã PostScript do người tải lên viết.
+IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "AVIF", "BMP", "ICO", "TIFF")
+
 SVG_DANGEROUS_PATTERN = re.compile(
     r"<\s*(script|foreignobject|iframe|embed|object|handler|listener)\b"
     r"|\bon[a-z]+\s*="  # any event handler (onload, onbegin, ...)
@@ -107,6 +111,8 @@ def is_active_content_type(content_type: str | None) -> bool:
     normalized = normalize_content_type(content_type)
     if normalized == "image/svg+xml":
         return False  # allowed, but scanned on upload and sandboxed when served
+    if normalized and not re.fullmatch(r"[\w.+-]+/[\w.+-]+", normalized):
+        return True  # loại tệp sai cú pháp (có xuống dòng...) không được đưa vào header
     return normalized in ACTIVE_CONTENT_TYPES or normalized.endswith(("+xml", "html"))
 
 
@@ -209,9 +215,18 @@ def sanitize_image_metadata(file_content: bytes) -> tuple[bytes, int, int]:
     Loads image with Pillow, strips EXIF metadata, and returns clean bytes,
     width, and height. Runs inside a threadpool.
     """
-    img = Image.open(io.BytesIO(file_content))
+    img = Image.open(io.BytesIO(file_content), formats=IMAGE_FORMATS)
     if img.width * img.height > 50_000_000:
         raise ValueError("Image pixel dimensions exceed safety limit")
+    # exif_transpose trả về ảnh mới không còn thông tin định dạng, nên phải giữ lại từ đây.
+    img_format = "JPEG" if img.format == "MPO" else img.format or "PNG"
+    frames = getattr(img, "n_frames", 1) if img_format in {"GIF", "WEBP", "PNG", "AVIF"} else 1
+    if frames > 1:
+        if img.width * img.height * frames > 200_000_000:
+            raise ValueError("Animated image exceeds safety limit")
+        out_io = io.BytesIO()
+        img.save(out_io, format=img_format, save_all=True, exif=b"")
+        return out_io.getvalue(), img.width, img.height
 
     # Auto rotate based on EXIF orientation if available
     try:
@@ -224,8 +239,8 @@ def sanitize_image_metadata(file_content: bytes) -> tuple[bytes, int, int]:
 
     # Re-save to strip metadata (EXIF is not passed)
     out_io = io.BytesIO()
-    img_format = img.format or "PNG"
-    img.save(out_io, format=img_format)
+    options = {"quality": 90} if img_format in {"JPEG", "WEBP", "AVIF"} else {}
+    img.save(out_io, format=img_format, **options)
     return out_io.getvalue(), width, height
 
 
@@ -486,7 +501,7 @@ class MediaService:
         Extracts width/height and generates a max 200px thumbnail.
         Runs inside threadpool.
         """
-        img = Image.open(io.BytesIO(file_content))
+        img = Image.open(io.BytesIO(file_content), formats=IMAGE_FORMATS)
         width, height = img.width, img.height
 
         # Copy image and resize

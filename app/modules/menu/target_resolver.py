@@ -6,6 +6,8 @@ Khi mở rộng thêm PAGE, ARTICLE, DOCUMENT... → chỉ cần thêm 1 hàm re
 """
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict
@@ -210,7 +212,7 @@ async def _resolve_category(db: AsyncSession, target_id: uuid.UUID, lang: str = 
         type="CATEGORY",
         name=category.name,
         slug=category.slug,
-        status=category.status,
+        status=category.status if category.is_visible else "HIDDEN",
         path=" / ".join(path_parts),
         is_weekly_schedule=category.is_weekly_schedule,
     )
@@ -271,7 +273,7 @@ async def _batch_resolve_categories(db: AsyncSession, target_ids: list[uuid.UUID
             type="CATEGORY",
             name=cat.name,
             slug=cat.slug,
-            status=cat.status,
+            status=cat.status if cat.is_visible else "HIDDEN",
             path=" / ".join(path_parts),
             is_weekly_schedule=cat.is_weekly_schedule,
         )
@@ -282,6 +284,21 @@ async def _batch_resolve_categories(db: AsyncSession, target_ids: list[uuid.UUID
 # ──────────────────────────────────────────────
 # Article Resolver Implementation
 # ──────────────────────────────────────────────
+
+
+def _article_status(article: Any) -> str:
+    """Trạng thái theo điều người đọc thấy, khớp `public_article_conditions`."""
+    status = getattr(article.status, "value", article.status)
+    if status != "PUBLISHED":
+        return status
+    now = datetime.now(UTC)
+    if article.is_draft:
+        return "DRAFT"
+    if article.expire_at and article.expire_at <= now:
+        return "EXPIRED"
+    if article.publish_at and article.publish_at > now:
+        return "SCHEDULED"
+    return status
 
 
 async def _validate_article(db: AsyncSession, target_id: uuid.UUID) -> None:
@@ -316,7 +333,7 @@ async def _validate_article(db: AsyncSession, target_id: uuid.UUID) -> None:
             details={"target_id": str(target_id), "title": article_title},
         )
 
-    status_val = article.status.value if hasattr(article.status, 'value') else article.status
+    status_val = _article_status(article)
     if status_val != ArticleStatus.PUBLISHED.value:
         raise BadRequestException(
             message=(
@@ -347,7 +364,7 @@ async def _resolve_article(db: AsyncSession, target_id: uuid.UUID, lang: str = "
         return TargetInfo(id=str(target_id), type="ARTICLE", name="[Đã xóa]", status="DELETED")
 
     article_service._apply_translation(article, lang=lang)
-    status_val = article.status.value if hasattr(article.status, 'value') else article.status
+    status_val = _article_status(article)
     return TargetInfo(
         id=str(article.id),
         type="ARTICLE",
@@ -384,7 +401,7 @@ async def _batch_resolve_articles(db: AsyncSession, target_ids: list[uuid.UUID],
             continue
 
         article_service._apply_translation(art, lang=lang)
-        status_val = art.status.value if hasattr(art.status, 'value') else art.status
+        status_val = _article_status(art)
         resolved[t_id] = TargetInfo(
             id=str(art.id),
             type="ARTICLE",

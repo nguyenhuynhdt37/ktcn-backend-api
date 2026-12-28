@@ -28,7 +28,7 @@ def slugify(text: str) -> str:
     return text.strip('-')
 
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -1494,6 +1494,14 @@ class ArticleService:
 
         if "expire_at" in payload.model_fields_set:  # null là bỏ ngày hết hạn
             article.expire_at = payload.expire_at
+        if (
+            not target_is_draft
+            and payload.model_fields_set & {"expire_at", "publish_at", "status", "is_draft"}
+            and article.expire_at
+            and article.publish_at
+            and article.expire_at <= article.publish_at
+        ):
+            raise BadRequestException(message="Thời điểm hết hạn hiển thị (expire_at) phải lớn hơn thời điểm xuất bản.")
         article.last_edited_at = now
 
         # 7. Cập nhật các bản dịch trong ArticleTranslation
@@ -1644,7 +1652,8 @@ class ArticleService:
             .outerjoin(CategoryTranslation)
             .where(
                 CategoryTranslation.slug == category_slug,
-                Category.deleted_at.is_(None)
+                Category.deleted_at.is_(None),
+                Category.is_visible.is_(True),
             )
             .limit(1)
         )
@@ -1706,6 +1715,19 @@ class ArticleService:
                 tag_service._apply_translation(tag, lang=lang)
 
         return items, total
+
+    @staticmethod
+    async def _count_view(db: AsyncSession, article: Article) -> None:
+        # Cộng ngay trong database: hai người mở cùng lúc không ghi đè số của nhau.
+        # Giữ updated_at vì lượt xem không phải là sửa bài.
+        await db.execute(
+            update(Article)
+            .where(Article.id == article.id)
+            .values(view_count=Article.view_count + 1, updated_at=Article.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+        article.view_count += 1  # chỉ để trả về; phiên này không ghi thêm sau commit
 
     async def get_article_by_slug_portal(
         self,
@@ -1800,9 +1822,7 @@ class ArticleService:
 
             if not has_viewed:
                 # Tăng view trong DB thực tế
-                article.view_count += 1
-                db.add(article)
-                await db.commit()
+                await self._count_view(db, article)
 
                 # Lưu trạng thái xem vào Redis để chống spam
                 try:
@@ -1815,9 +1835,7 @@ class ArticleService:
                         f"Redis view cache set failed for article {article.id}: {e}"
                     )
         else:
-            article.view_count += 1
-            db.add(article)
-            await db.commit()
+            await self._count_view(db, article)
 
         # Apply translation phẳng
         self._apply_translation(article, lang=lang)

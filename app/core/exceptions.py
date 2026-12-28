@@ -1,9 +1,11 @@
 from typing import Any
 
+import asyncpg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from loguru import logger
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -170,6 +172,27 @@ async def http_exception_handler(
     )
 
 
+async def database_error_handler(request: Request, exc: DBAPIError) -> JSONResponse:
+    """Dữ liệu client gửi mà PostgreSQL không nhận là lỗi 4xx, không phải lỗi hệ thống."""
+    sqlstate = str(getattr(exc.orig, "sqlstate", None) or "")
+    if sqlstate == "23505":
+        status, code, message = 409, "CONFLICT", "Dữ liệu vừa bị trùng, vui lòng thử lại."
+    elif sqlstate.startswith("23"):
+        status, code, message = 400, "INVALID_DATA", "Dữ liệu không hợp lệ hoặc không nhất quán."
+    elif sqlstate.startswith("22") or isinstance(
+        getattr(exc.orig, "__cause__", None), asyncpg.DataError
+    ):
+        # Ký tự NUL, số vượt kiểu bigint...: asyncpg có thể chặn trước khi gửi, khi đó không có sqlstate.
+        status, code, message = 400, "INVALID_DATA", "Giá trị gửi lên không hợp lệ."
+    else:
+        return await general_exception_handler(request, exc)
+    logger.warning(f"Rejected by database | {request.method} {request.url.path} | {sqlstate or 'client'}")
+    return JSONResponse(
+        status_code=status,
+        content={"success": False, "error": {"code": code, "message": message, "details": {}}},
+    )
+
+
 async def general_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """
     Catch-all exception handler for unhandled application errors.
@@ -196,4 +219,5 @@ def setup_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppException, app_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(DBAPIError, database_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, general_exception_handler)

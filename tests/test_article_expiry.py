@@ -72,3 +72,22 @@ async def test_site_is_refreshed_when_an_article_has_just_expired(db, monkeypatc
     assert await db.get(Article, made.id)
     await tasks.refresh_site_after_expiry()
     assert len(called) == refreshes
+
+
+@pytest.mark.asyncio
+async def test_expiry_must_stay_after_the_publish_date_on_update(client, admin_headers, db, category_id):
+    now = datetime.now(UTC)
+    article = await add_article(
+        db, "<p>x</p>", expire_at=now + timedelta(days=1), category_id=category_id
+    )
+    url = f"/api/v1/admin/articles/{article.id}"
+    for body in (
+        {"expire_at": (now - timedelta(days=30)).isoformat()},
+        {"status": "SCHEDULED", "publish_at": (now + timedelta(days=2)).isoformat()},
+    ):
+        response = await client.put(url, headers=admin_headers, json=body)
+        assert response.status_code == 400, response.text
+    kept = await client.put(
+        url, headers=admin_headers, json={"expire_at": (now + timedelta(days=3)).isoformat()}
+    )
+    assert kept.status_code == 200, kept.text
