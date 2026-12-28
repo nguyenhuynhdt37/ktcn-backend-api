@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from loguru import logger
@@ -89,6 +89,26 @@ async def auto_publish_scheduled_articles() -> None:
             logger.error(f"[Scheduler] Lỗi trong quá trình tự động xuất bản bài viết: {str(ex)}")
 
 
+async def refresh_site_after_expiry() -> None:
+    """Báo website xóa bộ nhớ đệm khi vừa có bài hết hạn, để bài không hiện thêm vài phút."""
+    now = datetime.now(UTC)
+    async with SessionLocal() as db:
+        # Nhìn lại hai phút (tác vụ chạy mỗi phút) để một lần chạy trễ không bỏ sót bài.
+        expired = await db.scalar(
+            select(Article.id)
+            .where(
+                Article.status == ArticleStatus.PUBLISHED,
+                Article.is_draft.is_(False),
+                Article.deleted_at.is_(None),
+                Article.expire_at > now - timedelta(minutes=2),
+                Article.expire_at <= now,
+            )
+            .limit(1)
+        )
+    if expired:
+        revalidation_service.schedule()
+
+
 async def index_articles_for_chatbot() -> None:
     """Cập nhật các đoạn bài viết mà chatbot dùng để tìm kiếm."""
     from app.modules.chatbot.article_index import sync_article_chunks
@@ -113,8 +133,9 @@ def start_chatbot_index_scheduler() -> AsyncIOScheduler:
 
 
 def start_article_scheduler() -> AsyncIOScheduler:
-    """Đăng bài đến hẹn ngay khi khởi động rồi mỗi phút một lần. Nơi gọi phải shutdown() khi ứng dụng dừng."""
+    """Đăng bài đến hẹn và ẩn bài hết hạn, ngay khi khởi động rồi mỗi phút một lần. Nơi gọi phải shutdown() khi ứng dụng dừng."""
     scheduler = AsyncIOScheduler()
-    scheduler.add_job(auto_publish_scheduled_articles, "interval", minutes=1, next_run_time=datetime.now(UTC))
+    for job in (auto_publish_scheduled_articles, refresh_site_after_expiry):
+        scheduler.add_job(job, "interval", minutes=1, next_run_time=datetime.now(UTC))
     scheduler.start()
     return scheduler

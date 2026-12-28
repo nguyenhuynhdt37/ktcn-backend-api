@@ -97,8 +97,7 @@ async def test_app_publishes_due_articles_while_running(db, monkeypatch):
     article = await schedule(db, -1)
 
     async with main.app.router.lifespan_context(main.app):
-        [job] = started[0].get_jobs()
-        assert job.trigger.interval == timedelta(minutes=1)
+        assert [job.trigger.interval for job in started[0].get_jobs()] == [timedelta(minutes=1)] * 2
         for _ in range(100):
             await db.refresh(article)
             if article.status == ArticleStatus.PUBLISHED:

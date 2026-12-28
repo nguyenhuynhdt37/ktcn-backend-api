@@ -42,6 +42,7 @@ from app.modules.article.repositories.query_builder import (
     ArticleFilterParams,
     ArticleQueryBuilder,
     SortStrategy,
+    public_article_conditions,
 )
 from app.modules.article.schemas import (
     ArticleAttributesUpdateRequest,
@@ -1499,7 +1500,7 @@ class ArticleService:
         elif target_status == ArticleStatus.PUBLISHED:
             article.publish_at = published_at
 
-        if payload.expire_at is not None:
+        if "expire_at" in payload.model_fields_set:  # null là bỏ ngày hết hạn
             article.expire_at = payload.expire_at
         article.last_edited_at = now
 
@@ -1668,10 +1669,7 @@ class ArticleService:
             select(Article)
             .where(
                 Article.category_id == category.id,
-                Article.status == ArticleStatus.PUBLISHED,
-                Article.is_draft.is_(False),
-                Article.deleted_at == None,
-                Article.publish_at <= now
+                *public_article_conditions(now),
             )
         )
 
@@ -1680,10 +1678,7 @@ class ArticleService:
             select(func.count(Article.id))
             .where(
                 Article.category_id == category.id,
-                Article.status == ArticleStatus.PUBLISHED,
-                Article.is_draft.is_(False),
-                Article.deleted_at == None,
-                Article.publish_at <= now
+                *public_article_conditions(now),
             )
         )
         count_res = await db.execute(count_stmt)
@@ -1765,10 +1760,7 @@ class ArticleService:
             .join(ArticleTranslation, (ArticleTranslation.article_id == Article.id) & (ArticleTranslation.language_id == lang_id), isouter=True)
             .where(
                 condition,
-                Article.status == ArticleStatus.PUBLISHED,
-                Article.is_draft.is_(False),
-                Article.deleted_at == None,
-                Article.publish_at <= now
+                *public_article_conditions(now),
             )
             .options(
                 joinedload(Article.category).options(

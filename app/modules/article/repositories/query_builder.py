@@ -33,18 +33,14 @@ SORT_COLUMNS = {
 }
 
 def public_article_conditions(now: datetime) -> list:
-    """Bài ai cũng xem được trên website: đã xuất bản, không nháp, chưa xóa, đã tới giờ đăng."""
+    """Bài ai cũng xem được trên website: đã xuất bản, không nháp, chưa xóa, đã tới giờ đăng, còn hạn."""
     return [
         Article.status == ArticleStatus.PUBLISHED,
         Article.is_draft.is_(False),
         Article.deleted_at.is_(None),
         Article.publish_at <= now,
+        or_(Article.expire_at.is_(None), Article.expire_at > now),
     ]
-
-
-def not_expired(now: datetime):
-    """Website chưa lọc bài hết hạn; hiện chỉ chatbot dùng điều kiện này."""
-    return or_(Article.expire_at.is_(None), Article.expire_at > now)
 
 
 class ArticleFilterParams:
@@ -113,7 +109,7 @@ class ArticleQueryBuilder:
         return self
 
     def public_scope(self):
-        """Chỉ truy vấn các bài viết đã xuất bản, không nháp, không xóa mềm, đã đến giờ phát hành"""
+        """Chỉ truy vấn các bài viết đã xuất bản, không nháp, không xóa mềm, đã đến giờ phát hành, còn hạn"""
         self.query = self.query.where(*public_article_conditions(datetime.now(UTC)))
         return self
 

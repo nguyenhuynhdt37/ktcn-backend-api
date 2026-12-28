@@ -10,7 +10,6 @@ from sqlalchemy.orm import aliased
 
 from app.modules.article.models import Article, ArticleTranslation
 from app.modules.article.repositories.query_builder import (
-    not_expired,
     public_article_conditions,
 )
 from app.modules.category.models import CategoryTranslation
@@ -94,7 +93,6 @@ async def public_articles(db: AsyncSession, urls: Collection[str], lang: str) ->
         .join(Language, Language.id == ArticleTranslation.language_id)
         .where(
             *public_article_conditions(now),
-            not_expired(now),
             tuple_(Language.code, ArticleTranslation.slug).in_([(lang, slug) for _, lang, slug in parts]),
         )
     )
@@ -119,7 +117,7 @@ async def _snippets(db: AsyncSession, lang: str, refine) -> list[ArticleSnippet]
         .select_from(Article)
         .join(ArticleTranslation, ArticleTranslation.article_id == Article.id)
         .join(Language, Language.id == ArticleTranslation.language_id)
-        .where(*public_article_conditions(now), not_expired(now))
+        .where(*public_article_conditions(now))
     )
     if lang == "en":
         # Bài đã dịch thật thì dùng bản tiếng Anh; bài khác dùng nội dung tiếng Việt, kèm link /en/ nếu trang đó có.
