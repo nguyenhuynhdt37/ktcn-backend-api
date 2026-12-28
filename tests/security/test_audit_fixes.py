@@ -727,7 +727,7 @@ async def test_health_endpoint_redacts_internal_errors(clean_overrides):
 async def test_rate_limiter_guards_and_lua_uniqueness():
     mw = RateLimitMiddleware(app=MagicMock())
     assert ":seq" in SLIDING_WINDOW_SCRIPT
-    assert mw._get_limit_for_path("/api/v1/auth/login")[2] == "auth"
+    assert mw._get_limit_for_path("/api/v1/auth/login")[2] == "login"
     # Tải lại trang quản trị không được tính chung với số lần thử mật khẩu.
     limit, _, category = mw._get_limit_for_path("/api/v1/auth/refresh")
     assert category == "refresh" and limit >= 60
@@ -1103,7 +1103,7 @@ async def test_rate_limit_middleware_falls_back_to_memory_when_redis_fails():
     inner = Starlette(
         routes=[
             Route(
-                "/api/v1/auth/login",
+                "/api/v1/auth/register",
                 lambda _req: JSONResponse({"ok": True}),
                 methods=["POST"],
             )
@@ -1129,7 +1129,7 @@ async def test_rate_limit_middleware_falls_back_to_memory_when_redis_fails():
         ) as client:
             statuses = []
             for _ in range(6):
-                r = await client.post("/api/v1/auth/login")
+                r = await client.post("/api/v1/auth/register")
                 statuses.append(r.status_code)
 
     assert statuses[:5] == [200, 200, 200, 200, 200]

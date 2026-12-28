@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 import redis.asyncio as aioredis
@@ -98,13 +99,15 @@ async def login(
     """
     Log in with username and password to get a short-lived access token in HttpOnly cookie
     and a secure refresh token in HttpOnly cookie.
-    Rate limited: 5 failed attempts per minute per IP.
+    Rate limited: 5 failed attempts per minute per account and IP. The rate limit
+    middleware adds a per-IP ceiling (RATE_LIMIT_LOGIN) across all accounts.
     """
     ip_address = get_client_ip(request)
     user_agent = request.headers.get("user-agent")
 
     # Rate limiting check
-    rate_key = f"rate_limit:login:{ip_address}"
+    account = hashlib.sha256(credentials.username.encode()).hexdigest()[:32]
+    rate_key = f"rate_limit:login:{ip_address}:{account}"
     allowed, remaining, retry_after = await check_rate_limit(
         redis_client, rate_key, max_attempts=5, window_seconds=60
     )

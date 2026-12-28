@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     MAX_CONTENT_LENGTH: int = 10 * 1024 * 1024  # 10MB limit
     RATE_LIMIT_GLOBAL: str = "100/minute"
     RATE_LIMIT_AUTH: str = "5/minute"
+    # Trần theo IP cho trang đăng nhập (cả trường có thể chung một IP). Số lần thử
+    # mật khẩu của từng tài khoản được giới hạn riêng trong router đăng nhập.
+    RATE_LIMIT_LOGIN: str = "30/minute"
     # Mỗi lần tải trang quản trị gọi /auth/refresh một lần, và cả trường có thể chung một IP.
     RATE_LIMIT_REFRESH: str = "120/minute"
     RATE_LIMIT_AI: str = "10/minute"
@@ -180,7 +183,9 @@ class Settings(BaseSettings):
     # Chatbot hỏi đáp thông tin website (Grok qua cổng LiteLLM, dự phòng Groq)
     CHATBOT_MODEL: str = "grok-chat"
     CHATBOT_MAX_MESSAGE_CHARS: int = 500
+    # Số câu hỏi mỗi phút của một phiên chat, và trần chung cho mọi phiên cùng một IP.
     CHATBOT_RATE_LIMIT_PER_MIN: int = 8
+    CHATBOT_IP_RATE_LIMIT_PER_MIN: int = 60
     CHATBOT_HISTORY_TURNS: int = 10
     CHATBOT_SESSION_TTL_SECONDS: int = 1800
     CHATBOT_KNOWLEDGE_TTL_SECONDS: int = 300

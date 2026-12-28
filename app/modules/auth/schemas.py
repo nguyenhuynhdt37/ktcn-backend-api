@@ -41,6 +41,10 @@ def _normalize_user_role(username: str | None, role: str | None, is_admin: bool 
     return "collaborator"
 
 
+# Áp dụng khi đặt mật khẩu mới; đăng nhập không kiểm tra để mật khẩu cũ vẫn dùng được.
+MIN_PASSWORD_LENGTH = 10
+
+
 class UserLogin(BaseModel):
     """
     Request payload for user login.
@@ -242,7 +246,7 @@ class UserCreate(BaseModel):
     """
     username: str = Field(..., min_length=3, max_length=50, description="Tên đăng nhập")
     email: str = Field(..., min_length=5, max_length=255, description="Địa chỉ email")
-    password: str = Field(..., min_length=6, max_length=100, description="Mật khẩu")
+    password: str = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100, description="Mật khẩu")
     full_name: str = Field(..., min_length=1, max_length=100, description="Họ và tên")
     phone: str | None = Field(default=None, max_length=20, description="Số điện thoại")
     bio: str | None = Field(default=None, description="Mô tả bản thân")
@@ -282,7 +286,7 @@ class UserUpdate(BaseModel):
     can_manage_programs: bool = True
     article_category_ids: list[uuid.UUID] | None = None
     faculty_permissions: list[FacultyPermission] | None = None
-    password: str | None = Field(default=None, min_length=6, max_length=100, description="Mật khẩu mới (nếu cấp lại)")
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=100, description="Mật khẩu mới (nếu cấp lại)")
 
 
 class UserDetailResponse(BaseModel):
@@ -405,7 +409,7 @@ class ChangePasswordRequest(BaseModel):
     Request payload cho đổi mật khẩu.
     """
     current_password: str = Field(..., min_length=1, description="Mật khẩu hiện tại")
-    new_password: str = Field(..., min_length=6, max_length=100, description="Mật khẩu mới")
+    new_password: str = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100, description="Mật khẩu mới")
 
 
 class MyProfileResponse(BaseModel):

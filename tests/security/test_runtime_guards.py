@@ -98,7 +98,7 @@ def test_image_metadata_rewrite_keeps_pixel_size():
 def test_rate_limit_categories():
     assert parse_rate_limit_string("5/minute") == (5, 60000)
     middleware = RateLimitMiddleware(None)
-    assert middleware._get_limit_for_path("/api/v1/auth/login")[2] == "auth"
+    assert middleware._get_limit_for_path("/api/v1/auth/login")[2] == "login"
     assert middleware._get_limit_for_path("/api/v1/ai-hub/rewrite")[2] == "ai"
     assert middleware._get_limit_for_path("/api/v1/ai-hub/spend", "GET")[2] == "global"
     # Lưu cấu hình không gọi AI nên không tính vào hạn mức gọi AI.

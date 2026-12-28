@@ -78,17 +78,21 @@ async def send_message(
     service: ChatbotService = Depends(get_chatbot_service),
 ) -> ChatResponse:
     if not is_internal_call(request):
-        allowed, _, retry_after = await check_rate_limit(
-            redis_client,
-            f"rate_limit:chatbot:{get_client_ip(request)}",
-            max_attempts=settings.CHATBOT_RATE_LIMIT_PER_MIN,
-            window_seconds=60,
-        )
-        if not allowed:
-            raise TooManyRequestsException(
-                message="Bạn gửi tin nhắn quá nhanh. Vui lòng thử lại sau ít phút.",
-                details={"retry_after": retry_after},
+        # Cả trường có thể chung một IP nên đếm theo phiên chat. session_id do client
+        # tự chọn, vì vậy vẫn cần một trần chung cho IP.
+        ip_key = f"rate_limit:chatbot:{get_client_ip(request)}"
+        for key, max_attempts in (
+            (f"{ip_key}:{payload.session_id}", settings.CHATBOT_RATE_LIMIT_PER_MIN),
+            (ip_key, settings.CHATBOT_IP_RATE_LIMIT_PER_MIN),
+        ):
+            allowed, _, retry_after = await check_rate_limit(
+                redis_client, key, max_attempts=max_attempts, window_seconds=60
             )
+            if not allowed:
+                raise TooManyRequestsException(
+                    message="Bạn gửi tin nhắn quá nhanh. Vui lòng thử lại sau ít phút.",
+                    details={"retry_after": retry_after},
+                )
     reply = await service.answer(
         db, session_id=payload.session_id, message=payload.message, lang=payload.lang
     )

@@ -116,12 +116,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             limit, window = parse_rate_limit_string(settings.RATE_LIMIT_REFRESH)
             return limit, window, "refresh"
 
+        # Login: per-IP ceiling only, since a whole campus can share one address.
+        # The login route itself limits the attempts on each account.
+        if "/auth/login" in path:
+            limit, window = parse_rate_limit_string(settings.RATE_LIMIT_LOGIN)
+            return limit, window, "login"
+
         # Auth endpoints
-        if (
-            "/auth/login" in path
-            or "/auth/register" in path
-            or "/profile/password" in path
-        ):
+        if "/auth/register" in path or "/profile/password" in path:
             limit, window = parse_rate_limit_string(settings.RATE_LIMIT_AUTH)
             return limit, window, "auth"
 
@@ -199,7 +201,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # 2. Determine Identifier (User ID if logged in, otherwise Client IP)
         # Key theo module (không theo full path) để không thể né bằng cách đổi slug/id.
         bucket = self._bucket_for_path(path)
-        user_id = self._get_user_id_from_token(request)
+        # Login stays keyed by IP: a session cookie must not open a fresh counter.
+        user_id = None if category == "login" else self._get_user_id_from_token(request)
         if user_id:
             identifier_key = f"ratelimit:{category}:user:{user_id}:{bucket}"
         else:
