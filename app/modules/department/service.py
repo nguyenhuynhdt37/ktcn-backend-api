@@ -109,12 +109,14 @@ class DepartmentService:
 
         if search:
             # Tìm kiếm qua tên hoặc mô tả trong bảng dịch
-            stmt = stmt.join(DepartmentTranslation).where(
-                or_(
-                    DepartmentTranslation.name.ilike(f"%{search}%"),
-                    DepartmentTranslation.description.ilike(f"%{search}%"),
+            stmt = stmt.where(
+                Department.translations.any(
+                    or_(
+                        DepartmentTranslation.name.ilike(f"%{search}%"),
+                        DepartmentTranslation.description.ilike(f"%{search}%"),
+                    )
                 )
-            ).distinct()
+            )
 
         # Count total
         count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -122,18 +124,20 @@ class DepartmentService:
         total_count = total.scalar() or 0
 
         # Sort & Pagination
-        if sort_by == "name" and search:
-            # Sort theo name translation
-            if order == "desc":
-                stmt = stmt.order_by(DepartmentTranslation.name.desc())
-            else:
-                stmt = stmt.order_by(DepartmentTranslation.name.asc())
+        if sort_by == "name":
+            sort_attr = (
+                select(DepartmentTranslation.name)
+                .join(Language, Language.id == DepartmentTranslation.language_id)
+                .where(DepartmentTranslation.department_id == Department.id, Language.code == "vi")
+                .limit(1)
+                .scalar_subquery()
+            )
         else:
             sort_attr = getattr(Department, sort_by, Department.sort_order)
-            if order == "desc":
-                stmt = stmt.order_by(sort_attr.desc())
-            else:
-                stmt = stmt.order_by(sort_attr.asc())
+        if order == "desc":
+            stmt = stmt.order_by(sort_attr.desc())
+        else:
+            stmt = stmt.order_by(sort_attr.asc())
 
         offset = (page - 1) * page_size
         stmt = stmt.offset(offset).limit(page_size)

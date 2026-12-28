@@ -51,12 +51,14 @@ class PositionService:
             stmt = stmt.where(Position.is_active == is_active)
 
         if search:
-            stmt = stmt.join(PositionTranslation).where(
-                or_(
-                    PositionTranslation.name.ilike(f"%{search}%"),
-                    PositionTranslation.description.ilike(f"%{search}%"),
+            stmt = stmt.where(
+                Position.translations.any(
+                    or_(
+                        PositionTranslation.name.ilike(f"%{search}%"),
+                        PositionTranslation.description.ilike(f"%{search}%"),
+                    )
                 )
-            ).distinct()
+            )
 
         # Count total
         count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -64,17 +66,20 @@ class PositionService:
         total_count = total.scalar() or 0
 
         # Sort & Pagination
-        if sort_by == "name" and search:
-            if order == "desc":
-                stmt = stmt.order_by(PositionTranslation.name.desc())
-            else:
-                stmt = stmt.order_by(PositionTranslation.name.asc())
+        if sort_by == "name":
+            sort_attr = (
+                select(PositionTranslation.name)
+                .join(Language, Language.id == PositionTranslation.language_id)
+                .where(PositionTranslation.position_id == Position.id, Language.code == "vi")
+                .limit(1)
+                .scalar_subquery()
+            )
         else:
             sort_attr = getattr(Position, sort_by, Position.sort_order)
-            if order == "desc":
-                stmt = stmt.order_by(sort_attr.desc())
-            else:
-                stmt = stmt.order_by(sort_attr.asc())
+        if order == "desc":
+            stmt = stmt.order_by(sort_attr.desc())
+        else:
+            stmt = stmt.order_by(sort_attr.asc())
 
         offset = (page - 1) * page_size
         stmt = stmt.offset(offset).limit(page_size)
