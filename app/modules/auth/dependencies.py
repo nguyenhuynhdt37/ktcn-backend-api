@@ -43,7 +43,7 @@ def require_self_or_admin(current_user: UserResponse, user_id: uuid.UUID) -> Non
         raise ForbiddenException(message="Bạn không có quyền truy cập tài khoản này")
 
 
-def is_token_stale(user: User, issued_at: int | None) -> bool:
+def is_token_stale(user: User, issued_at: float | None) -> bool:
     """
     Access tokens are stateless, so a password change/reset must invalidate
     every token issued before it (otherwise a stolen token outlives the reset).
@@ -55,7 +55,7 @@ def is_token_stale(user: User, issued_at: int | None) -> bool:
         return True
     if changed_at.tzinfo is None:
         changed_at = changed_at.replace(tzinfo=UTC)
-    return issued_at < int(changed_at.timestamp())
+    return issued_at < changed_at.timestamp()
 
 
 def resolve_user_access(user: User) -> tuple[str, list[str], bool]:

@@ -67,7 +67,7 @@ class TokenPayload(BaseModel):
     """
     sub: str | None = None
     exp: int | None = None
-    iat: int | None = None
+    iat: float | None = None
 
 
 class UserResponse(BaseModel):

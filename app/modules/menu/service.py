@@ -1,4 +1,6 @@
+import re
 import uuid
+from typing import Any
 
 from loguru import logger
 from sqlalchemy import select
@@ -334,8 +336,10 @@ class MenuService:
             await self._get_menu_item(db, menu_id, data.parent_id)
 
         # Validate target tồn tại và đang ACTIVE
-        if data.target_type and data.target_type != MenuItemTargetType.EXTERNAL_LINK and data.target_id:
-            await target_resolver.validate(db, data.target_type.value, data.target_id)
+        target_id = self._consistent_target_id(data.target_type, data.target_id)
+        if target_id:
+            await target_resolver.validate(db, data.target_type.value, target_id)
+        self._validate_external_urls(data.translations)
 
         # Tính depth
         depth = await self._calculate_depth(db, data.parent_id)
@@ -351,7 +355,7 @@ class MenuService:
             "menu_id": menu_id,
             "parent_id": data.parent_id,
             "target_type": data.target_type,
-            "target_id": data.target_id,
+            "target_id": target_id,
             "open_in_new_tab": data.open_in_new_tab,
             "sort_order": data.sort_order,
             "is_visible": data.is_visible,
@@ -423,6 +427,30 @@ class MenuService:
         self._apply_translation(item, lang=lang)
         return self._to_item_response(item, target_info=resolved_info)
 
+    @staticmethod
+    def _consistent_target_id(
+        target_type: MenuItemTargetType | None, target_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """Đích phải khớp ràng buộc chk_menu_items_target_consistency của database."""
+        if target_type is None or target_type == MenuItemTargetType.EXTERNAL_LINK:
+            return None
+        if target_id is None:
+            raise BadRequestException(
+                message="Vui lòng chọn nội dung để liên kết", error_code="MENU_TARGET_REQUIRED"
+            )
+        return target_id
+
+    @staticmethod
+    def _validate_external_urls(translations: dict[str, Any] | None) -> None:
+        for translation in (translations or {}).values():
+            # Trình duyệt bỏ qua ký tự điều khiển và khoảng trắng khi đọc giao thức.
+            url = re.sub(r"[\x00-\x20]", "", translation.external_url or "")
+            scheme = re.match(r"([a-z][a-z0-9+.-]*):", url, re.IGNORECASE)
+            if scheme and scheme[1].lower() not in {"http", "https", "mailto", "tel"}:
+                raise BadRequestException(
+                    message="Đường dẫn liên kết không hợp lệ", error_code="MENU_URL_INVALID"
+                )
+
     async def update_menu_item(
         self,
         db: AsyncSession,
@@ -451,13 +479,22 @@ class MenuService:
 
         update_data = data.model_dump(exclude_unset=True)
 
+        if "parent_id" in update_data and update_data.pop("parent_id") != item.parent_id:
+            raise BadRequestException(
+                message="Hãy kéo thả trong cây menu để đổi mục cha",
+                error_code="USE_REORDER_API",
+            )
+
         # Validate target nếu thay đổi target_type hoặc target_id
         if "target_type" in update_data or "target_id" in update_data:
             effective_type = update_data.get("target_type", item.target_type)
-            effective_id = update_data.get("target_id", item.target_id)
-            if effective_type and effective_type != MenuItemTargetType.EXTERNAL_LINK and effective_id:
-                type_value = effective_type.value if hasattr(effective_type, 'value') else effective_type
-                await target_resolver.validate(db, type_value, effective_id)
+            effective_id = self._consistent_target_id(
+                effective_type, update_data.get("target_id", item.target_id)
+            )
+            update_data["target_id"] = effective_id
+            if effective_id:
+                await target_resolver.validate(db, MenuItemTargetType(effective_type).value, effective_id)
+        self._validate_external_urls(data.translations)
 
         # Apply updates cho các trường chung
         for field, value in update_data.items():
@@ -579,7 +616,32 @@ class MenuService:
     async def get_menu_tree_by_code(self, db: AsyncSession, code: str, lang: str = "vi") -> MenuTreeResponse:
         """Lấy cây menu theo code (cho public frontend)."""
         menu = await self.get_menu_by_code(db, code)
-        return await self._build_menu_tree(db, menu, lang=lang)
+        tree = await self._build_menu_tree(db, menu, lang=lang)
+        tree.items = self._public_nodes(tree.items) if menu.is_active else []
+        return tree
+
+    @staticmethod
+    def _is_public_target(target: TargetInfo) -> bool:
+        # Danh mục ẩn bằng công tắc "Hiển thị công khai" (HIDDEN); trạng thái INACTIVE
+        # của danh mục chỉ cảnh báo ở trang quản trị, website vẫn mở được.
+        if target.status == "INACTIVE":
+            return target.type == "CATEGORY"
+        return target.status in {None, "ACTIVE", "PUBLISHED"}
+
+    def _public_nodes(self, nodes: list[MenuItemTreeNode]) -> list[MenuItemTreeNode]:
+        """Bỏ mục đã tắt (cả nhánh con) và mục trỏ tới nội dung người đọc không xem được; mục có con thì chỉ bỏ liên kết."""
+        result = []
+        for node in nodes:
+            if not node.is_visible:
+                continue
+            node.children = self._public_nodes(node.children)
+            if node.target_info and not self._is_public_target(node.target_info):
+                if not node.children:
+                    continue
+                node.target_type = node.target_id = node.target_info = None
+                node.has_link = False
+            result.append(node)
+        return result
 
     async def get_menu_tree_by_id(self, db: AsyncSession, menu_id: uuid.UUID, lang: str = "vi") -> MenuTreeResponse:
         """Lấy cây menu theo ID (cho admin kéo thả)."""

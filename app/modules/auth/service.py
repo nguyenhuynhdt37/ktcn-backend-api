@@ -1,6 +1,7 @@
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import desc, func, select, update
@@ -35,6 +36,11 @@ from app.modules.category.models import Category
 REFRESH_REUSE_GRACE = timedelta(seconds=30)
 
 
+@lru_cache(maxsize=1)
+def _absent_user_hash() -> str:
+    return hash_password(uuid.uuid4().hex)
+
+
 def hash_token(token: str) -> str:
     """Hash token before storing in database for security"""
     return hashlib.sha256(token.encode()).hexdigest()
@@ -57,7 +63,10 @@ class AuthService:
         result = await db.execute(stmt)
         user = result.scalar_one_or_none()
 
-        if not user or not verify_password(credentials.password, user.password_hash):
+        # Luôn so mật khẩu, kể cả khi không có tài khoản: nếu không, thời gian phản hồi
+        # cho biết tên đăng nhập nào có thật.
+        password_hash = user.password_hash if user else _absent_user_hash()
+        if not verify_password(credentials.password, password_hash) or not user:
             if user:
                 await self._log_login_attempt(db, user.id, ip_address, user_agent, "failed", "Sai mật khẩu")
                 await db.commit()

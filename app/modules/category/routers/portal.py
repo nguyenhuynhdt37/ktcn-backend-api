@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Request, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.exceptions import NotFoundException
 from app.core.language import get_locale_from_request
 from app.modules.category.schemas import (
     PortalCategoryResponse,
@@ -30,7 +31,7 @@ async def get_category_tree_portal(
     [Portal Website] Lấy cây danh mục bài viết đã làm phẳng theo ngôn ngữ hiện tại của Client (qua Accept-Language header hoặc query params).
     """
     resolved_lang = get_locale_from_request(request, lang, language)
-    tree = await category_service.get_category_tree(db, with_article_count=with_article_count, only_has_articles=only_has_articles, lang=resolved_lang)
+    tree = await category_service.get_category_tree(db, with_article_count=with_article_count, only_has_articles=only_has_articles, lang=resolved_lang, public=True)
     return [PortalCategoryTreeNode.model_validate(node) for node in tree]
 
 
@@ -47,6 +48,8 @@ async def get_category_portal(
     """
     resolved_lang = get_locale_from_request(request, lang, language)
     category = await category_service.get_category_by_id(db, category_id, lang=resolved_lang)
+    if not category.is_visible:
+        raise NotFoundException(message="Không tìm thấy danh mục", error_code="CATEGORY_NOT_FOUND")
     return PortalCategoryResponse.model_validate(category)
 
 

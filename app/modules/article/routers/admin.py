@@ -65,7 +65,7 @@ async def list_articles(
     tag_ids_arr: list[str] | None = Query(default=None, alias="tag_ids[]"),
     status: ArticleStatus | None = Query(default=None),
     is_pinned: bool | None = Query(default=None),
-    is_draft: bool | None = Query(default=False),
+    is_draft: bool | None = Query(default=None, description="Bỏ trống: danh sách chính không có nháp, thùng rác có cả nháp"),
     created_from: datetime | None = Query(default=None),
     created_to: datetime | None = Query(default=None),
     published_from: datetime | None = Query(default=None),
@@ -77,6 +77,9 @@ async def list_articles(
     current_user: UserResponse = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ArticlePaginationResponse:
+    if is_draft is None and not deleted:
+        is_draft = False
+
     allowed_sort_fields = {"title", "created_at", "updated_at", "published_at", "view_count", "sort_order"}
     if sort_by not in allowed_sort_fields:
         raise HTTPException(
