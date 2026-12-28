@@ -1,9 +1,15 @@
 """Kiểm tra/làm sạch câu trả lời của model trước khi trả cho người dùng."""
 import re
+from collections.abc import Collection
 
 from app.modules.chatbot.guard import fold
 from app.modules.chatbot.prompt import LEAK_MARKERS, NO_INFO_ANSWER, REFUSAL_ANSWER
-from app.shared.security.ai_output import find_links, redact_links, strip_invisible
+from app.shared.security.ai_output import (
+    find_links,
+    redact_links,
+    site_page,
+    strip_invisible,
+)
 
 MAX_ANSWER_CHARS = 2000
 _BLOCKS = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
@@ -129,8 +135,58 @@ def _school_links(core: str) -> set[str]:
     return links
 
 
-def sanitize_answer(answer: str, canary: str, lang: str, core: str = "") -> str:
-    """`core` là dữ liệu trường đã đưa cho model, dùng để biết liên kết nào là của trường."""
+# Trang luôn có, được nhắc trong câu trả lời cố định hoặc là đích của _normalize_internal_paths.
+FIXED_PAGES = frozenset({
+    "/vi", "/vi/tu-van-tuyen-sinh", "/vi/gioi-thieu", "/vi/gioi-thieu/can-bo", "/vi/gioi-thieu/cac-khoa-dao-tao",
+    "/en", "/en/admissions-consultation", "/en/about", "/en/about/staff", "/en/about/faculties",
+})
+
+
+def pages_in(text: str) -> set[str]:
+    """Các trang của website trường được nhắc trong văn bản, kể cả link dính liền chữ mà khung chat nhận ra."""
+    glued = (match.group().rstrip(_TRAILING) for match in _WIDGET_LINK_PART.finditer(text))
+    return {page for link in [*find_links(text), *glued] if (page := site_page(link))}
+
+
+# Khung chat biến mọi chuỗi như thế này thành liên kết, kể cả khi dính liền chữ (URL_PATTERN trong ChatWidget.tsx).
+_WIDGET_LINK = re.compile(r"(?:https?://|/(?:vi|en)/)[^\s)]+")
+_WIDGET_LINK_PART = re.compile(r"(?:https?://|/(?:vi|en)/)[^\s)<>\"'“”‘’«»]*")
+_TRAILING = ".,;:!?)]}…"
+_WIDGET_TRAILING = re.compile(r"[.,;:!?]*(?=[ \t\r\n)]|$)")
+
+
+def _redact_answer_links(text: str, replacement: str, allowed: Collection[str], pages: Collection[str]) -> str:
+    """Ẩn liên kết lạ, và tách phần chữ dính sau liên kết được giữ để khung chat không nối nó vào địa chỉ."""
+
+    def check(match: re.Match[str]) -> str:
+        whole = match.group()
+        link = whole.rstrip(_TRAILING)
+        rest = whole[len(link):]
+        if redact_links(link, "", allowed, pages=pages) != link:
+            return replacement + rest
+        glued = not _WIDGET_TRAILING.match(text, match.start() + len(link))
+        return f"{link} {rest}" if glued else whole
+
+    text = redact_links(text, replacement, allowed, pages=pages)
+    return _WIDGET_LINK_PART.sub(check, text)
+
+
+def _shorten(text: str) -> str:
+    """Cắt theo độ dài tối đa nhưng không cắt giữa một liên kết."""
+    if len(text) <= MAX_ANSWER_CHARS:
+        return text
+    split = (m.start() for m in _WIDGET_LINK.finditer(text) if m.start() < MAX_ANSWER_CHARS < m.end())
+    return text[: next(split, MAX_ANSWER_CHARS)].rstrip()
+
+
+def sanitize_answer(
+    answer: str, canary: str, lang: str, core: str = "", allowed_paths: Collection[str] = ()
+) -> str:
+    """`core` là dữ liệu trường đã đưa cho model, dùng để biết liên kết nào là của trường.
+
+    `allowed_paths` là đường dẫn các bài viết backend đã gửi. Trang nội bộ khác bị ẩn vì có thể do model bịa
+    hoặc do người viết bài cài vào nội dung.
+    """
     lang = lang if lang in ("vi", "en") else "vi"
     text = strip_invisible(answer or "")
     lowered = text.lower()
@@ -149,8 +205,9 @@ def sanitize_answer(answer: str, canary: str, lang: str, core: str = "") -> str:
     if _has_unsafe_request(text):
         # Bỏ cả câu trả lời: phần còn lại thường dẫn tới chính bài viết lừa đảo.
         return UNSAFE_ANSWER[lang]
-    text = redact_links(text, _HIDDEN_LINK[lang], _school_links(core))
+    pages = FIXED_PAGES | pages_in(core) | {site_page(path) for path in allowed_paths}
+    text = _redact_answer_links(text, _HIDDEN_LINK[lang], _school_links(core), pages)
     text = _strip_redundant_no_info_lines(text).strip()
     if not text:
         return NO_INFO_ANSWER[lang]
-    return text[:MAX_ANSWER_CHARS]
+    return _shorten(text) or NO_INFO_ANSWER[lang]

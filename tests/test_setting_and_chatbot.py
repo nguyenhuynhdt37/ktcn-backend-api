@@ -7,7 +7,6 @@ from sqlalchemy import delete
 
 from app.modules.chatbot.knowledge import (
     build_staff_match_context,
-    extract_keywords,
     format_core_knowledge,
 )
 from app.modules.chatbot.output_guard import sanitize_answer
@@ -134,11 +133,6 @@ def test_format_core_knowledge_filters_test_departments_and_placeholder_contacts
     assert "## Trưởng / Phó khoa các đơn vị" in text
 
 
-def test_extract_keywords_ignores_staff_question_fillers():
-    kws = extract_keywords("có thầy nào tên quang")
-    assert kws == ["quang"]
-
-
 def test_sanitize_answer_strips_redundant_no_info_tail():
     raw = (
         "- Địa chỉ tư vấn tuyển sinh: Tầng 2, Nhà A0, 182 Lê Duẩn, TP. Vinh.\n"
@@ -146,7 +140,7 @@ def test_sanitize_answer_strips_redundant_no_info_tail():
         "- Chi tiết các khoa xem tại /vi/bo-mon/ban-lanh-dao-vien và /vi/bo-mon/khoa-cong-nghe-thong-tin\n"
         "- Mình chưa có thông tin này trên website của trường. Bạn vui lòng xem trang Liên hệ (/lien-he) hoặc hỏi cách khác để mình hỗ trợ nhé."
     )
-    cleaned = sanitize_answer(raw, "secret-canary", "vi")
+    cleaned = sanitize_answer(raw, "secret-canary", "vi", "- Khoa CNTT — /vi/khoa/khoa-cong-nghe-thong-tin")
     assert "/vi/tu-van-tuyen-sinh" in cleaned
     assert "/vi/gioi-thieu/cac-khoa-dao-tao" in cleaned
     assert "/vi/khoa/khoa-cong-nghe-thong-tin" in cleaned

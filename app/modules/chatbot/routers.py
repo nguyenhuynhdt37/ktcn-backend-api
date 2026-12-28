@@ -5,11 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import TooManyRequestsException
-from app.modules.chatbot.knowledge import (
-    CoreKnowledgeCache,
-    match_staff_for_question,
-    search_articles,
-)
+from app.modules.chatbot.article_search import search_articles
+from app.modules.chatbot.knowledge import CoreKnowledgeCache, match_staff_for_question
 from app.modules.chatbot.schemas import ChatRequest, ChatResponse
 from app.modules.chatbot.service import ChatbotService
 from app.modules.chatbot.session import ChatSessionStore

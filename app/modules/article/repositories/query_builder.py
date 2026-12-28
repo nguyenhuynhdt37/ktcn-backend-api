@@ -32,6 +32,21 @@ SORT_COLUMNS = {
     "is_pinned": Article.is_pinned
 }
 
+def public_article_conditions(now: datetime) -> list:
+    """Bài ai cũng xem được trên website: đã xuất bản, không nháp, chưa xóa, đã tới giờ đăng."""
+    return [
+        Article.status == ArticleStatus.PUBLISHED,
+        Article.is_draft.is_(False),
+        Article.deleted_at.is_(None),
+        Article.publish_at <= now,
+    ]
+
+
+def not_expired(now: datetime):
+    """Website chưa lọc bài hết hạn; hiện chỉ chatbot dùng điều kiện này."""
+    return or_(Article.expire_at.is_(None), Article.expire_at > now)
+
+
 class ArticleFilterParams:
     """
     Object đóng gói toàn bộ các tham số bộ lọc của bài viết.
@@ -99,13 +114,7 @@ class ArticleQueryBuilder:
 
     def public_scope(self):
         """Chỉ truy vấn các bài viết đã xuất bản, không nháp, không xóa mềm, đã đến giờ phát hành"""
-        now = datetime.now(UTC)
-        self.query = self.query.where(
-            Article.status == ArticleStatus.PUBLISHED,
-            Article.is_draft.is_(False),
-            Article.deleted_at.is_(None),
-            Article.publish_at <= now
-        )
+        self.query = self.query.where(*public_article_conditions(datetime.now(UTC)))
         return self
 
     def admin_scope(self, deleted: bool = False):

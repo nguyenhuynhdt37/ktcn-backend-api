@@ -85,6 +85,29 @@ async def auto_publish_scheduled_articles() -> None:
             logger.error(f"[Scheduler] Lỗi trong quá trình tự động xuất bản bài viết: {str(ex)}")
 
 
+async def index_articles_for_chatbot() -> None:
+    """Cập nhật các đoạn bài viết mà chatbot dùng để tìm kiếm."""
+    from app.modules.chatbot.article_index import sync_article_chunks
+
+    async with SessionLocal() as db:
+        try:
+            changed = await sync_article_chunks(db)
+        except Exception as ex:
+            await db.rollback()
+            logger.error(f"[Scheduler] Lỗi khi lập chỉ mục bài viết cho chatbot: {ex!r}")
+            return
+    if changed:
+        logger.info(f"[Scheduler] Đã lập chỉ mục {changed} bản dịch bài viết cho chatbot.")
+
+
+def start_chatbot_index_scheduler() -> AsyncIOScheduler:
+    """Lập chỉ mục ngay khi khởi động rồi mỗi phút một lần. Nơi gọi phải shutdown() khi ứng dụng dừng."""
+    scheduler = AsyncIOScheduler()
+    scheduler.add_job(index_articles_for_chatbot, "interval", minutes=1, next_run_time=datetime.now(UTC))
+    scheduler.start()
+    return scheduler
+
+
 async def start_article_scheduler_task() -> None:
     """
     Khởi chạy scheduler quản lý các tác vụ của module Article.

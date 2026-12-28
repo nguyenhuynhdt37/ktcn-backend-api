@@ -1,13 +1,10 @@
-"""Nguồn tri thức cho chatbot: khối lõi (luôn gửi), đối khớp cán bộ theo câu hỏi và tìm bài viết (top-k)."""
+"""Nguồn tri thức cho chatbot: khối lõi (luôn gửi) và đối khớp cán bộ theo câu hỏi."""
 import asyncio
 import re
 import time
 from typing import Any, Awaitable, Callable
 
-from loguru import logger
-
 from app.modules.chatbot.guard import fold, normalize_text
-from app.modules.chatbot.prompt import ArticleSnippet
 from app.modules.chatbot.static_knowledge import STATIC_ABOUT, build_contact_knowledge
 
 _PAGES = {
@@ -129,39 +126,6 @@ _ROLE_PHRASES_TO_STRIP = (
 )
 
 _TAGS = re.compile(r"<[^>]*>")
-
-
-def extract_keywords(question: str, limit: int = 3) -> list[str]:
-    """Từ khóa (giữ nguyên dấu) để tìm bài viết: bỏ stopword, ưu tiên từ dài."""
-    seen: list[str] = []
-    for token in re.findall(r"\w+", normalize_text(question).lower()):
-        if len(fold(token)) < 3 or fold(token) in _STOPWORDS or token in seen:
-            continue
-        seen.append(token)
-    return sorted(seen, key=len, reverse=True)[:limit]
-
-
-# Chuyên mục tin tức của website (các chuyên mục khác chứa trang tĩnh, lịch tuần...).
-NEWS_CATEGORY_SLUG = "tin-tuc-va-su-kien"
-_LATEST = re.compile(r"moi nhat|gan day|moi dang|latest|recent|newest")
-
-
-def extract_phrases(question: str, limit: int = 3) -> list[str]:
-    """Các cặp từ liền nhau (không bị stopword ngắt), vd 'tuyển dụng' — để tìm nguyên cụm."""
-    runs: list[list[str]] = [[]]
-    for token in re.findall(r"\w+", normalize_text(question).lower()):
-        folded = fold(token)
-        if len(folded) >= 2 and folded not in _STOPWORDS:
-            runs[-1].append(token)
-        else:
-            runs.append([])
-    phrases: list[str] = []
-    for run in runs:
-        for first, second in zip(run, run[1:]):
-            phrase = f"{first} {second}"
-            if phrase not in phrases:
-                phrases.append(phrase)
-    return phrases[:limit]
 
 
 def _plain(text: str | None, limit: int = 300) -> str:
@@ -686,50 +650,3 @@ class CoreKnowledgeCache:
     async def clear(self) -> None:
         async with self._lock:
             self._values.clear()
-
-
-async def search_articles(db, question: str, lang: str, limit: int = 4) -> list[ArticleSnippet]:
-    from app.modules.article.schemas.portal import PortalArticleListResponse
-    from app.modules.article.service import article_service
-
-    keywords = extract_keywords(question)
-    phrases = extract_phrases(question)
-    wants_latest = bool(_LATEST.search(fold(question)))
-
-    found: dict[str, ArticleSnippet] = {}
-
-    async def collect(search: str | None, **filters) -> None:
-        try:
-            articles, _ = await article_service.list_all_articles_portal(
-                db, search=search, page=1, page_size=limit * 2, lang=lang, **filters
-            )
-        except Exception as exc:  # tìm bài lỗi không được làm hỏng câu trả lời
-            logger.warning(f"Chatbot article search failed for {search!r}: {exc}")
-            return
-        for article in articles:
-            item = PortalArticleListResponse.model_validate(article)
-            key = str(item.id)
-            if key not in found and item.slug:
-                found[key] = ArticleSnippet(
-                    title=item.title, url=page_url("article", item.slug, lang),
-                    excerpt=_plain(item.excerpt) or item.title,
-                    published=(item.published_at or item.publish_at).strftime("%d/%m/%Y")
-                    if (item.published_at or item.publish_at) else "",
-                )
-
-    if wants_latest:
-        # "tin mới nhất": bài tin mới đăng (bỏ trang tĩnh), không cần từ khóa
-        await collect(None, category_slug=NEWS_CATEGORY_SLUG, sort_by="published_at", sort_dir="desc")
-        latest = list(found.values())[:limit]
-        return latest
-
-    # Cụm từ liền nhau trước ("tuyển dụng"), rồi từ lẻ; sau đó xếp hạng theo số từ khớp.
-    for term in [*phrases, *keywords]:
-        await collect(term)
-
-    def score(snippet: ArticleSnippet) -> int:
-        text = fold(f"{snippet.title} {snippet.excerpt}")
-        return 2 * sum(fold(p) in text for p in phrases) + sum(fold(k) in text for k in keywords)
-
-    ranked = sorted(found.values(), key=score, reverse=True)  # sort ổn định: giữ thứ tự gặp trước khi hòa
-    return ranked[:limit]
