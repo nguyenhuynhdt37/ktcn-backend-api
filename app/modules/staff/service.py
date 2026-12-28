@@ -214,14 +214,21 @@ class StaffService:
             stmt = stmt.where(Staff.degree_id == degree_id)
 
         if search:
-            stmt = stmt.join(StaffTranslation, isouter=True).where(
+            # EXISTS thay cho JOIN + DISTINCT: PostgreSQL không cho DISTINCT đi cùng
+            # sắp xếp theo cột của bảng Department.
+            stmt = stmt.where(
                 or_(
                     Staff.full_name.ilike(f"%{search}%"),
                     Staff.english_name.ilike(f"%{search}%"),
-                    StaffTranslation.biography.ilike(f"%{search}%"),
-                    StaffTranslation.research_interests.ilike(f"%{search}%"),
+                    Staff.email.ilike(f"%{search}%"),
+                    Staff.translations.any(
+                        or_(
+                            StaffTranslation.biography.ilike(f"%{search}%"),
+                            StaffTranslation.research_interests.ilike(f"%{search}%"),
+                        )
+                    ),
                 )
-            ).distinct()
+            )
 
         # Count total
         count_stmt = select(func.count()).select_from(stmt.subquery())

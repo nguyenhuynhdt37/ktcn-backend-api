@@ -177,3 +177,19 @@ async def test_malformed_content_type_is_refused():
     assert not is_active_content_type(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/staffs?search=Nguyễn&sort_by=sort_order",
+        "/staffs?search=Nguyễn&sort_by=full_name&order=desc",
+        "/positions?search=a&sort_by=name",
+        "/positions?sort_by=name&order=desc",
+        "/departments?search=a&sort_by=name",
+        "/departments?sort_by=name&order=desc",
+    ],
+)
+async def test_admin_lists_can_search_and_sort_together(client, admin_headers, path):
+    response = await client.get(f"/api/v1/admin{path}", headers=admin_headers)
+    assert response.status_code == 200, response.text
