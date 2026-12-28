@@ -203,10 +203,32 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
+MEDIA_FILE_PATH = "/api/v1/portal/media/file/"
+
+
+def _media_base_url() -> str:
+    protocol = "https" if settings.MINIO_SECURE else "http"
+    return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/"
+
+
+def resolve_media_url(value: str | None) -> str | None:
+    """Đổi giá trị ảnh lưu trong database thành địa chỉ đầy đủ.
+
+    Database có thể lưu "files/x", hoặc "/api/v1/portal/media/file/files/x" (xem `minify_model_urls`),
+    kể cả khi phần đầu đã bị ghép lặp do lưu lại từ trang quản trị.
+    """
+    if not value:
+        return value
+    base_url = _media_base_url()
+    if MEDIA_FILE_PATH in value and value.startswith(("/", base_url)):
+        value = value.rsplit(MEDIA_FILE_PATH, 1)[1]
+    elif value.startswith(("http://", "https://", "data:")):
+        return value
+    return base_url + value.lstrip("/")
+
+
 def resolve_html_urls(html_content: Any) -> Any:
     if not html_content or not isinstance(html_content, str):
         return html_content
-    protocol = "https" if settings.MINIO_SECURE else "http"
-    base_url = f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/"
-    return html_content.replace('/api/v1/portal/media/file/', base_url)
+    return html_content.replace(MEDIA_FILE_PATH, _media_base_url())
 

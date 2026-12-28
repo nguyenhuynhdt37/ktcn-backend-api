@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import resolve_media_url, settings
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException
 from app.modules.auth.dependencies import (
@@ -47,12 +47,7 @@ def response(item):
         if field != "translations"
     }
     data["translations"] = getattr(item, "translations_map", {})
-    key = data.get("thumbnail_object_key")
-    if key and not key.startswith(("http://", "https://")):
-        protocol = "https" if settings.MINIO_SECURE else "http"
-        data["thumbnail_object_key"] = (
-            f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{key}"
-        )
+    data["thumbnail_object_key"] = resolve_media_url(data.get("thumbnail_object_key"))
     return ProgramResponse(**data)
 
 

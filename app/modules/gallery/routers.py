@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import resolve_media_url
 from app.core.database import get_db
 from app.modules.auth.dependencies import (
     ensure_department_in_scope,
@@ -27,16 +27,10 @@ portal_router = APIRouter()
 
 
 def response(item, *, active_only: bool = True):
-    def media_url(key):
-        if not key or key.startswith(("http://", "https://")):
-            return key
-        protocol = "https" if settings.MINIO_SECURE else "http"
-        return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{key}"
-
     return GalleryResponse(
         id=item.id,
         department_id=item.department_id,
-        cover_object_key=media_url(item.cover_object_key),
+        cover_object_key=resolve_media_url(item.cover_object_key),
         sort_order=item.sort_order,
         is_active=item.is_active,
         is_pinned=item.is_pinned,
@@ -49,8 +43,8 @@ def response(item, *, active_only: bool = True):
             GalleryItemResponse(
                 id=i.id,
                 media_item_id=i.media_item_id,
-                object_key=media_url(i.object_key),
-                thumbnail_key=media_url(i.thumbnail_key),
+                object_key=resolve_media_url(i.object_key),
+                thumbnail_key=resolve_media_url(i.thumbnail_key),
                 caption=i.caption,
                 alt_text=i.alt_text,
                 sort_order=i.sort_order,
