@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.audit.service import log_action
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import get_current_user, require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.language.schemas import (
     LanguageResponse,
@@ -24,7 +24,9 @@ async def list_languages(
     """
     Lấy danh sách tất cả các ngôn ngữ, bao gồm cả ngôn ngữ đang hoạt động và tạm khóa (Admin).
     """
-    languages = await language_service.list_languages(db, show_deleted=show_deleted)
+    languages = await language_service.list_languages(
+        db, show_deleted=bool(show_deleted and current_user.is_admin)
+    )
     return [LanguageResponse.model_validate(lang) for lang in languages]
 
 
@@ -32,7 +34,7 @@ async def list_languages(
 async def reorder_languages(
     request: Request,
     payload: LanguageReorderRequest,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -71,7 +73,7 @@ async def get_language(
 async def enable_language(
     request: Request,
     id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> LanguageResponse:
     """
@@ -97,7 +99,7 @@ async def enable_language(
 async def disable_language(
     request: Request,
     id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> LanguageResponse:
     """
@@ -123,7 +125,7 @@ async def disable_language(
 async def set_default_language(
     request: Request,
     id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> LanguageResponse:
     """

@@ -5,7 +5,6 @@ from app.modules.translation.schemas.common import (
     HTMLTranslationRequest,
 )
 from app.modules.translation.schemas.admin import (
-    AISettingsUpdateRequest,
     AISettingsResponse,
 )
 
@@ -14,6 +13,5 @@ __all__ = [
     "TranslationRequest",
     "BatchTranslationRequest",
     "HTMLTranslationRequest",
-    "AISettingsUpdateRequest",
     "AISettingsResponse",
 ]

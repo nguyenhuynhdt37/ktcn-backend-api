@@ -81,10 +81,5 @@ class BannerResponse(BaseModel):
     @field_validator("desktop_image_object_key", "mobile_image_object_key")
     @classmethod
     def transform_image_url(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
-            return v
-        if v.startswith("http://") or v.startswith("https://"):
-            return v
-        from app.core.config import settings
-        protocol = "https" if settings.MINIO_SECURE else "http"
-        return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{v}"
+        from app.core.config import resolve_media_url
+        return resolve_media_url(v)

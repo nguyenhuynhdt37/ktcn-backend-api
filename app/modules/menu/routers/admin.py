@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.audit.service import log_action
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.menu.schemas import (
     MenuCreate,
@@ -21,12 +21,12 @@ from app.modules.menu.schemas import (
 from app.modules.menu.service import menu_service
 from app.modules.menu.target_resolver import target_resolver
 
-admin_router = APIRouter()
+admin_router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 @admin_router.get("", response_model=list[AdminMenuResponse])
 async def list_menus_admin(
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[AdminMenuResponse]:
     """
@@ -39,7 +39,7 @@ async def list_menus_admin(
 @admin_router.get("/{menu_id}", response_model=AdminMenuResponse)
 async def get_menu_admin(
     menu_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminMenuResponse:
     """
@@ -53,7 +53,7 @@ async def get_menu_admin(
 async def create_menu_admin(
     request: Request,
     payload: MenuCreate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminMenuResponse:
     """
@@ -74,7 +74,7 @@ async def update_menu_admin(
     request: Request,
     menu_id: uuid.UUID,
     payload: MenuUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminMenuResponse:
     """
@@ -94,7 +94,7 @@ async def update_menu_admin(
 async def delete_menu_admin(
     request: Request,
     menu_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """
@@ -108,7 +108,7 @@ async def delete_menu_admin(
 @admin_router.get("/{menu_id}/tree", response_model=AdminMenuTreeResponse)
 async def get_menu_tree_admin(
     menu_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminMenuTreeResponse:
     """
@@ -123,7 +123,7 @@ async def create_menu_item_admin(
     request: Request,
     menu_id: uuid.UUID,
     payload: MenuItemCreate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminMenuItemResponse:
     """
@@ -143,7 +143,7 @@ async def reorder_menu_items_admin(
     request: Request,
     menu_id: uuid.UUID,
     payload: MenuItemReorderRequest,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -164,7 +164,7 @@ async def reorder_menu_items_admin(
 async def get_menu_item_admin(
     menu_id: uuid.UUID,
     item_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminMenuItemResponse:
     """
@@ -180,7 +180,7 @@ async def update_menu_item_admin(
     menu_id: uuid.UUID,
     item_id: uuid.UUID,
     payload: MenuItemUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminMenuItemResponse:
     """
@@ -201,7 +201,7 @@ async def delete_menu_item_admin(
     request: Request,
     menu_id: uuid.UUID,
     item_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """

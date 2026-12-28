@@ -2,29 +2,28 @@
 Global Search API — Tìm kiếm nhanh đa nguồn dữ liệu.
 Endpoint: GET /api/v1/admin/search?q=keyword&limit=5
 """
-import asyncio
-from typing import Optional
-
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select, func, distinct
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.modules.auth.dependencies import get_current_user
-from app.modules.auth.schemas import UserResponse
 
 # Models
 from app.modules.article.models import Article, ArticleTranslation
+from app.modules.auth.dependencies import get_current_user, has_faculty_permission
 from app.modules.auth.models import User
+from app.modules.auth.schemas import UserResponse
 from app.modules.category.models import Category
-from app.modules.tag.models import Tag, TagTranslation
 from app.modules.staff.models import Staff
+from app.modules.tag.models import Tag, TagTranslation
 
 router = APIRouter()
 
 
-async def _search_articles(db: AsyncSession, keyword: str, limit: int) -> list[dict]:
-    """Tìm bài viết theo title trong ArticleTranslation. DISTINCT ON article_id để tránh trùng."""
+async def _search_articles(
+    db: AsyncSession, keyword: str, limit: int, current_user: UserResponse
+) -> list[dict]:
+    """Tìm bài viết theo title trong ArticleTranslation (DISTINCT ON article_id)."""
     from app.modules.category.models import CategoryTranslation
 
     stmt = (
@@ -46,7 +45,23 @@ async def _search_articles(db: AsyncSession, keyword: str, limit: int) -> list[d
             Article.deleted_at.is_(None),
             ArticleTranslation.title.ilike(f"%{keyword}%"),
         )
-        .distinct(Article.id)
+    )
+    if current_user.role == "collaborator":
+        stmt = stmt.where(Article.author_id == current_user.id)
+    elif current_user.role == "faculty_admin":
+        allowed = list(current_user.allowed_department_ids or [])
+        if not allowed:
+            return []
+        stmt = stmt.where(
+            Article.department_id.in_(allowed),
+            Article.is_draft.is_(False) | (Article.author_id == current_user.id),
+        )
+    elif not current_user.is_admin:
+        stmt = stmt.where(
+            Article.is_draft.is_(False) | (Article.author_id == current_user.id)
+        )
+    stmt = (
+        stmt.distinct(Article.id)
         .order_by(Article.id, Article.created_at.desc())
         .limit(limit)
     )
@@ -64,24 +79,33 @@ async def _search_articles(db: AsyncSession, keyword: str, limit: int) -> list[d
     ]
 
 
-async def _search_users(db: AsyncSession, keyword: str, limit: int) -> list[dict]:
-    """Tìm user theo full_name, username, email."""
+async def _search_users(
+    db: AsyncSession, keyword: str, limit: int, include_email: bool
+) -> list[dict]:
+    """Tìm user theo full_name, username (và email nếu là admin)."""
+    keyword_filter = User.full_name.ilike(f"%{keyword}%") | User.username.ilike(
+        f"%{keyword}%"
+    )
+    if include_email:
+        keyword_filter = keyword_filter | User.email.ilike(f"%{keyword}%")
+
     stmt = (
         select(User.id, User.full_name, User.email, User.username)
         .where(
             User.deleted_at.is_(None),
-            (
-                User.full_name.ilike(f"%{keyword}%")
-                | User.username.ilike(f"%{keyword}%")
-                | User.email.ilike(f"%{keyword}%")
-            ),
+            keyword_filter,
         )
         .order_by(User.created_at.desc())
         .limit(limit)
     )
     result = await db.execute(stmt)
     return [
-        {"id": str(r.id), "full_name": r.full_name, "email": r.email, "username": r.username}
+        {
+            "id": str(r.id),
+            "full_name": r.full_name,
+            "email": r.email if include_email else None,
+            "username": r.username,
+        }
         for r in result.all()
     ]
 
@@ -128,7 +152,9 @@ async def _search_tags(db: AsyncSession, keyword: str, limit: int) -> list[dict]
     ]
 
 
-async def _search_staff(db: AsyncSession, keyword: str, limit: int) -> list[dict]:
+async def _search_staff(
+    db: AsyncSession, keyword: str, limit: int, allowed_department_ids: list | None = None
+) -> list[dict]:
     """Tìm nhân sự theo full_name, email."""
     stmt = (
         select(Staff.id, Staff.full_name, Staff.email, Staff.slug)
@@ -139,9 +165,12 @@ async def _search_staff(db: AsyncSession, keyword: str, limit: int) -> list[dict
                 | Staff.email.ilike(f"%{keyword}%")
             ),
         )
-        .order_by(Staff.sort_order)
-        .limit(limit)
     )
+    if allowed_department_ids is not None:
+        if not allowed_department_ids:
+            return []
+        stmt = stmt.where(Staff.department_id.in_(allowed_department_ids))
+    stmt = stmt.order_by(Staff.sort_order).limit(limit)
     result = await db.execute(stmt)
     return [
         {"id": str(r.id), "full_name": r.full_name, "email": r.email, "slug": r.slug}
@@ -158,19 +187,32 @@ async def global_search(
 ):
     """
     Tìm kiếm nhanh đa nguồn: bài viết, thành viên, danh mục, tags, nhân sự.
-    Chạy song song tất cả các query bằng asyncio.gather().
     """
     keyword = q.strip()
     if not keyword:
         return {"articles": [], "users": [], "categories": [], "tags": [], "staff": []}
 
-    articles, users, categories, tags, staff = await asyncio.gather(
-        _search_articles(db, keyword, limit),
-        _search_users(db, keyword, limit),
-        _search_categories(db, keyword, limit),
-        _search_tags(db, keyword, limit),
-        _search_staff(db, keyword, limit),
+    # SQLAlchemy AsyncSession không hỗ trợ chạy query song song trên 1 connection
+    articles = (
+        await _search_articles(db, keyword, limit, current_user)
+        if has_faculty_permission(current_user, "article")
+        else []
     )
+    users = (
+        await _search_users(db, keyword, limit, include_email=True)
+        if current_user.is_admin
+        else []
+    )
+    categories = await _search_categories(db, keyword, limit)
+    tags = await _search_tags(db, keyword, limit)
+    if current_user.is_admin:
+        staff = await _search_staff(db, keyword, limit, allowed_department_ids=None)
+    elif current_user.role == "faculty_admin" and has_faculty_permission(current_user, "staff"):
+        staff = await _search_staff(
+            db, keyword, limit, allowed_department_ids=list(current_user.allowed_department_ids or [])
+        )
+    else:
+        staff = []
 
     return {
         "articles": articles,

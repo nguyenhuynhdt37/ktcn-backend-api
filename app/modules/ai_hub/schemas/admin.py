@@ -1,91 +1,135 @@
-from datetime import datetime
-from pydantic import BaseModel, Field
-from typing import Any, Dict, List, Optional
 import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SpendPeriod = Literal["day", "month", "year", "all"]
+ModelType = Literal["chat", "embedding"]
+LogStatus = Literal["SUCCESS", "FAILED"]
+# "legacy": cuộc gọi trước khi hệ thống ghi loại việc
+LogTask = Literal[
+    "chatbot",
+    "translation",
+    "seo",
+    "playground",
+    "embedding",
+    "connection_test",
+    "legacy",
+]
 
 
-class AISettingsUpdateRequest(BaseModel):
-    active_model: Optional[str] = Field(None, description="Tên model được chọn hoạt động chính cho Chat")
-    active_embedding_model: Optional[str] = Field(None, description="Tên model được chọn hoạt động chính cho Embedding")
+class AIConnectionOption(BaseModel):
+    """Kết nối để chọn trong Playground; không kèm địa chỉ hay khóa."""
+
+    id: uuid.UUID | None = Field(description="None là cổng mặc định")
+    name: str
+    models: list[str] = Field(description="Mô hình đang chọn hoặc đã từng gọi")
 
 
 class AISettingsResponse(BaseModel):
-    active_model: str = Field(..., description="Model chat đang hoạt động hiện tại")
-    active_embedding_model: str = Field(..., description="Model embedding đang hoạt động hiện tại")
-    chat_models: List[Dict[str, Any]] = Field(..., description="Danh sách các model dùng cho Chat")
-    embedding_models: List[Dict[str, Any]] = Field(..., description="Danh sách các model dùng cho Embedding")
-    embedding_priority_list: List[str] = Field(default=[], description="Danh sách các model thực tế được ưu tiên cấu hình cho embedding")
+    active_model: str = Field(..., description="Mô hình đang dùng để dịch bài")
+    active_embedding_model: str = Field(..., description="Mô hình embedding trong .env")
+    chat_models: list[dict[str, Any]] = Field(
+        ..., description="Mô hình chat của cổng mặc định"
+    )
+    embedding_models: list[dict[str, Any]] = Field(
+        ..., description="Mô hình embedding của cổng mặc định"
+    )
+    embedding_priority_list: list[str] = []
+    connections: list[AIConnectionOption]
+    log_models: list[str] = Field(..., description="Mô hình có trong nhật ký")
 
 
 class AIPlaygroundRequest(BaseModel):
-    model: str = Field(..., description="Tên model để chat thử nghiệm")
-    prompt: str = Field(..., description="Nội dung câu hỏi gửi tới AI")
-    system_prompt: Optional[str] = Field(None, description="System instruction / System prompt")
-    temperature: Optional[float] = Field(0.7, description="Độ sáng tạo của model (0.0 - 1.0)")
-    max_tokens: Optional[int] = Field(150, description="Giới hạn số token trả về tối đa")
+    connection_id: uuid.UUID | None = Field(None, description="None là cổng mặc định")
+    model: str = Field(..., min_length=1, max_length=100)
+    prompt: str = Field(..., min_length=1)
+    system_prompt: str | None = None
+    temperature: float | None = Field(0.7, description="None: không gửi tham số này")
+    max_tokens: int | None = Field(150, description="Giới hạn số token trả về")
 
 
 class AIPlaygroundResponse(BaseModel):
-    response: str = Field(..., description="Văn bản kết quả trả về từ model AI")
-    latency_ms: int = Field(..., description="Thời gian phản hồi tính bằng mili-giây")
-    actual_model: str = Field(..., description="Tên model thực tế đã xử lý (đã xử lý fallback nếu có)")
+    response: str
+    latency_ms: int
+    actual_model: str = Field(..., description="Mô hình thật đã trả lời")
 
 
 class AILogItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
-    user_id: Optional[uuid.UUID] = None
-    username: Optional[str] = None
+    user_id: uuid.UUID | None = None
+    username: str | None = None
+    task: str | None = None
+    connection_name: str | None = None
+    requested_model: str | None = None
     model: str
     prompt: str
-    response: Optional[str] = None
+    response: str | None = None
     tokens_prompt: int
     tokens_completion: int
     cost: float
+    cost_source: str | None = None
     latency_ms: int
     status: str
-    error_message: Optional[str] = None
+    error_message: str | None = None
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class AILogListResponse(BaseModel):
-    total: int = Field(..., description="Tổng số log ghi nhận")
-    page: int = Field(..., description="Trang hiện tại")
-    page_size: int = Field(..., description="Số lượng phần tử mỗi trang")
-    items: List[AILogItem] = Field(..., description="Danh sách chi tiết logs")
+    total: int
+    page: int
+    page_size: int
+    items: list[AILogItem]
 
 
-class AISpendItem(BaseModel):
-    label: str = Field(..., description="Mốc thời gian (ngày YYYY-MM-DD, tháng YYYY-MM, hoặc năm YYYY)")
-    total_cost: float = Field(..., description="Tổng chi tiêu USD trong mốc thời gian")
-    total_tokens: int = Field(..., description="Tổng token tiêu thụ trong mốc thời gian")
-    total_requests: int = Field(..., description="Tổng số cuộc gọi trong mốc thời gian")
+class AIUsage(BaseModel):
+    total_cost: float = 0  # USD
+    total_tokens: int = 0
+    total_requests: int = 0
 
 
-class AIUserSpendItem(BaseModel):
-    user_id: Optional[uuid.UUID] = None
-    username: Optional[str] = None
-    full_name: Optional[str] = None
-    total_cost: float = Field(..., description="Tổng chi tiêu USD của người dùng")
-    total_tokens: int = Field(..., description="Tổng token tiêu thụ của người dùng")
-    total_requests: int = Field(..., description="Tổng số cuộc gọi của người dùng")
+class AISpendItem(AIUsage):
+    label: str = Field(..., description="YYYY-MM-DD, YYYY-MM hoặc YYYY, giờ Việt Nam")
+
+
+class AIUserSpendItem(AIUsage):
+    user_id: uuid.UUID | None = None
+    username: str | None = None
+    full_name: str | None = None
+
+
+class AITaskSpendItem(AIUsage):
+    task: str
+
+
+class AIModelSpendItem(AIUsage):
+    model: str
+
+
+class AISpendTotals(AIUsage):
+    failed_requests: int = 0
+    unpriced_requests: int = Field(0, description="Chưa có đơn giá nên chưa tính tiền")
+    legacy_requests: int = Field(0, description="Ước tính theo bảng giá cũ")
 
 
 class AISpendResponse(BaseModel):
-    time_series: List[AISpendItem] = Field(..., description="Danh sách thống kê theo thời gian")
-    user_spend: List[AIUserSpendItem] = Field(..., description="Danh sách thống kê theo người dùng")
+    totals: AISpendTotals
+    time_series: list[AISpendItem]
+    user_spend: list[AIUserSpendItem]
+    task_spend: list[AITaskSpendItem]
+    model_spend: list[AIModelSpendItem]
 
 
 class AIEmbeddingPlaygroundRequest(BaseModel):
-    model: str = Field(..., description="Tên model để test embedding")
-    input: str = Field(..., description="Văn bản cần vector hóa")
+    model: str = Field(..., min_length=1, max_length=100)
+    input: str = Field(..., min_length=1)
 
 
 class AIEmbeddingPlaygroundResponse(BaseModel):
-    embedding: List[float] = Field(..., description="Vector kết quả")
-    dimensions: int = Field(..., description="Số chiều vector")
-    latency_ms: int = Field(..., description="Thời gian phản hồi tính bằng mili-giây")
-    actual_model: str = Field(..., description="Tên model thực tế đã xử lý (đã xử lý fallback nếu có)")
-
+    embedding: list[float]
+    dimensions: int
+    latency_ms: int
+    actual_model: str = Field(..., description="Mô hình thật đã trả lời")

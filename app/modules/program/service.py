@@ -89,6 +89,7 @@ class ProgramService:
         db: AsyncSession,
         *,
         department_id: uuid.UUID | None = None,
+        allowed_department_ids: set[uuid.UUID] | None = None,
         degree_level: str | None = None,
         search: str | None = None,
         published_only: bool = False,
@@ -97,6 +98,10 @@ class ProgramService:
         lang: str = "vi",
     ):
         stmt = select(Program).where(Program.deleted_at.is_(None))
+        if allowed_department_ids is not None:
+            if not allowed_department_ids:
+                return [], 0
+            stmt = stmt.where(Program.department_id.in_(allowed_department_ids))
         if department_id:
             stmt = stmt.where(Program.department_id == department_id)
         if degree_level:
@@ -352,11 +357,13 @@ class ProgramService:
         if not (
             await db.execute(
                 select(Department.id).where(
-                    Department.id == data.department_id, Department.deleted_at.is_(None)
+                    Department.id == data.department_id,
+                    Department.deleted_at.is_(None),
+                    Department.is_active.is_(True),
                 )
             )
         ).scalar():
-            raise BadRequestException("Khoa/bộ môn không tồn tại")
+            raise BadRequestException("Khoa/bộ môn không tồn tại hoặc đã ngừng hoạt động")
         if data.code:
             duplicate = select(Program.id).where(
                 Program.code == data.code, Program.deleted_at.is_(None)

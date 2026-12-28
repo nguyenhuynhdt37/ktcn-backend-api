@@ -5,16 +5,34 @@ from typing import Any
 
 import redis.asyncio as aioredis
 from loguru import logger
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.auth.dependencies import resolve_user_access
 from app.modules.auth.models import User
 from app.modules.consultation.models import ConsultationLead
 from app.modules.notification.models import Notification, NotificationType
 from app.shared import redis
 
+# Thông báo tư vấn chứa dữ liệu cá nhân của người đăng ký: chỉ admin được xem,
+# giống quyền của API tư vấn (require_admin).
+CONSULTATION_ENTITY_TYPES = ("consultation_lead", "consultation")
+
 
 class NotificationService:
+    def _visible_to(self, *, recipient_id: uuid.UUID, is_admin: bool) -> list[Any]:
+        """Lọc theo quyền hiện tại, kể cả với thông báo đã gửi từ trước."""
+        filters: list[Any] = [Notification.recipient_id == recipient_id]
+        if not is_admin:
+            filters += [
+                Notification.type != NotificationType.CONSULTATION_CREATED,
+                or_(
+                    Notification.related_entity_type.is_(None),
+                    Notification.related_entity_type.notin_(CONSULTATION_ENTITY_TYPES),
+                ),
+            ]
+        return filters
+
     def _localize_field(self, val: str | None, lang: str) -> str | None:
         if not val:
             return val
@@ -35,7 +53,7 @@ class NotificationService:
         if not entity_type or not entity_id:
             return None
         try:
-            if entity_type in ("consultation_lead", "consultation"):
+            if entity_type in CONSULTATION_ENTITY_TYPES:
                 from app.modules.consultation.models import ConsultationLead
                 stmt = select(ConsultationLead).where(ConsultationLead.id == entity_id)
                 res = await db.execute(stmt)
@@ -91,18 +109,15 @@ class NotificationService:
         db: AsyncSession,
         lead: ConsultationLead,
     ) -> list[uuid.UUID]:
-        user_ids = list(
-            (
-                await db.execute(
-                    select(User.id).where(
-                        User.is_active.is_(True),
-                        User.deleted_at.is_(None),
-                    )
+        users = (
+            await db.execute(
+                select(User.id, User.username, User.role, User.is_admin).where(
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
                 )
             )
-            .scalars()
-            .all()
-        )
+        ).all()
+        user_ids = [user.id for user in users if resolve_user_access(user)[2]]
         
         # Lưu tiêu đề & nội dung dạng JSON song ngữ
         title_dict = {
@@ -268,12 +283,14 @@ class NotificationService:
         db: AsyncSession,
         *,
         recipient_id: uuid.UUID,
+        is_admin: bool,
         page: int,
         page_size: int,
         unread_only: bool,
         lang: str = "vi",
     ) -> tuple[list[Notification], int, int]:
-        filters = [Notification.recipient_id == recipient_id]
+        visible = self._visible_to(recipient_id=recipient_id, is_admin=is_admin)
+        filters = list(visible)
         if unread_only:
             filters.append(Notification.read_at.is_(None))
 
@@ -283,7 +300,7 @@ class NotificationService:
         unread_count = (
             await db.execute(
                 select(func.count(Notification.id)).where(
-                    Notification.recipient_id == recipient_id,
+                    *visible,
                     Notification.read_at.is_(None),
                 )
             )
@@ -312,13 +329,14 @@ class NotificationService:
         *,
         notification_id: uuid.UUID,
         recipient_id: uuid.UUID,
+        is_admin: bool,
         lang: str = "vi",
     ) -> Notification | None:
         notification = (
             await db.execute(
                 select(Notification).where(
                     Notification.id == notification_id,
-                    Notification.recipient_id == recipient_id,
+                    *self._visible_to(recipient_id=recipient_id, is_admin=is_admin),
                 )
             )
         ).scalar_one_or_none()
@@ -453,10 +471,12 @@ class NotificationService:
                 
             logger.info(f"Sending Web Push Notification to {len(subscriptions)} devices")
             
-            for sub in subscriptions:
+            semaphore = asyncio.Semaphore(20)
+
+            async def push_one(sub: Any) -> None:
                 # Bỏ qua các thiết bị test giả lập để không spam log lỗi
                 if "test-device" in sub.endpoint:
-                    continue
+                    return
                     
                 try:
                     def perform_push():
@@ -476,10 +496,12 @@ class NotificationService:
                             vapid_private_key=private_key,
                             vapid_claims={
                                 "sub": f"mailto:{settings.VAPID_CLAIM_EMAIL}"
-                            }
+                            },
+                            timeout=10
                         )
                     
-                    await asyncio.to_thread(perform_push)
+                    async with semaphore:
+                        await asyncio.to_thread(perform_push)
                 except WebPushException as ex:
                     logger.warning(f"WebPush failed for endpoint {sub.endpoint}: {ex}")
                     if ex.response is not None and ex.response.status_code in (404, 410):
@@ -488,6 +510,7 @@ class NotificationService:
                 except Exception as ex:
                     logger.error(f"Unexpected error during push: {ex}")
                     
+            await asyncio.gather(*(push_one(sub) for sub in subscriptions))
             await db.commit()
 
 

@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal, Optional, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.core.config import resolve_html_urls
+from app.core.config import resolve_html_urls, resolve_media_url
 
 
 def safe_getattr(obj: Any, attr: str, default: Any = None) -> Any:
@@ -21,16 +21,6 @@ def build_department_resolved(data: Any) -> dict:
     Helper chuyển đổi object Department db sang dictionary phẳng
     chứa cả translations và is_translated an toàn cho cả Pydantic validator.
     """
-    from app.core.config import settings
-    protocol = "https" if settings.MINIO_SECURE else "http"
-
-    def transform_url(v: Optional[str]) -> Optional[str]:
-        if not v:
-            return v
-        if v.startswith("http://") or v.startswith("https://") or v.startswith("data:"):
-            return v
-        return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{v}"
-
     if isinstance(data, dict):
         translations = data.get("translations") or {}
         is_translated = data.get("is_translated") or {}
@@ -45,7 +35,7 @@ def build_department_resolved(data: Any) -> dict:
         # Transform media URLs
         for key in ("thumbnail_object_key", "logo_object_key", "banner_object_key"):
             if key in data:
-                data[key] = transform_url(data[key])
+                data[key] = resolve_media_url(data[key])
         return data
 
     translations_dict = {
@@ -93,9 +83,9 @@ def build_department_resolved(data: Any) -> dict:
         "code": safe_getattr(data, "code", None),
         "unit_type": safe_getattr(data, "unit_type", "department"),
         "parent_id": safe_getattr(data, "parent_id", None),
-        "thumbnail_object_key": transform_url(safe_getattr(data, "thumbnail_object_key", None)),
-        "logo_object_key": transform_url(safe_getattr(data, "logo_object_key", None)),
-        "banner_object_key": transform_url(safe_getattr(data, "banner_object_key", None)),
+        "thumbnail_object_key": resolve_media_url(safe_getattr(data, "thumbnail_object_key", None)),
+        "logo_object_key": resolve_media_url(safe_getattr(data, "logo_object_key", None)),
+        "banner_object_key": resolve_media_url(safe_getattr(data, "banner_object_key", None)),
         "phone": safe_getattr(data, "phone", None),
         "email": safe_getattr(data, "email", None),
         "website": safe_getattr(data, "website", None),

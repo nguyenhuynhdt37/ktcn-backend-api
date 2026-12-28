@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.dependencies import require_admin
 from app.modules.auth.schemas import UserResponse
 from app.modules.banner.models import BannerPosition
 from app.modules.banner.schemas.common import (
@@ -17,7 +17,7 @@ from app.modules.banner.schemas.admin import BannerPaginationResponse
 from app.modules.banner.service import banner_service
 from app.modules.audit.service import log_action
 
-admin_router = APIRouter()
+admin_router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 @admin_router.get("", response_model=BannerPaginationResponse)
@@ -29,7 +29,7 @@ async def list_banners_admin(
     is_active: Optional[bool] = Query(default=None, description="Lọc theo trạng thái hoạt động"),
     sort_by: str = Query(default="sort_order", description="Trường sắp xếp (title, sort_order, created_at)"),
     order: str = Query(default="asc", description="Hướng sắp xếp (asc, desc)"),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> BannerPaginationResponse:
     """
@@ -78,7 +78,7 @@ async def list_banners_admin(
 async def get_banner(
     banner_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
 ) -> BannerResponse:
     """
     Lấy chi tiết thông tin một banner theo ID.
@@ -91,7 +91,7 @@ async def get_banner(
 async def create_banner(
     request: Request,
     payload: BannerCreate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> BannerResponse:
     """
@@ -118,7 +118,7 @@ async def update_banner(
     request: Request,
     banner_id: uuid.UUID,
     payload: BannerUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> BannerResponse:
     """
@@ -145,7 +145,7 @@ async def update_banner_status(
     request: Request,
     banner_id: uuid.UUID,
     payload: BannerStatusUpdate,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> BannerResponse:
     """
@@ -171,7 +171,7 @@ async def update_banner_status(
 async def delete_banner(
     request: Request,
     banner_id: uuid.UUID,
-    current_user: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.config import settings
+from app.core.config import resolve_media_url
 from app.modules.department.schemas import (
     PortalDepartmentListResponse,
     PortalDepartmentResponse,
@@ -78,9 +78,13 @@ async def get_department_overview_portal(
 
     from app.modules.staff.service import staff_service
 
+    # Trang Ban lãnh đạo: lấy các Phó Hiệu trưởng ở mọi đơn vị (một cán bộ chỉ thuộc
+    # một đơn vị chủ quản, vd. Phó Hiệu trưởng vẫn thuộc khoa CNTT) nên lọc theo chức vụ.
+    is_leadership_unit = department.slug in ("ban-lanh-dao-vien", "institute-board-of-management")
     staffs, _ = await staff_service.list_staffs(
         db=db,
-        department_id=department.id,
+        department_id=None if is_leadership_unit else department.id,
+        position_name_like="Phó Hiệu trưởng" if is_leadership_unit else None,
         is_active=True,
         is_visible=True,
         sort_by="sort_order",
@@ -94,19 +98,12 @@ async def get_department_overview_portal(
         1 for staff in staffs if (staff.academic_title_resolved or "").lower() in ["phó giáo sư", "associate professor"]
     )
     department.staff_count = len(staffs)
-    protocol = "https" if settings.MINIO_SECURE else "http"
-
-    def avatar_url(value: Optional[str]) -> Optional[str]:
-        if not value or value.startswith(("http://", "https://", "data:")):
-            return value
-        return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{value}"
-
     staff_summaries = [
         {
             "id": staff.id,
             "full_name": staff.full_name,
             "slug": staff.slug,
-            "avatar_object_key": avatar_url(staff.avatar_object_key),
+            "avatar_object_key": resolve_media_url(staff.avatar_object_key),
             "academic_title": staff.academic_title_resolved,
             "degree": staff.degree_resolved,
             "position_name": getattr(staff.position, "name", None),

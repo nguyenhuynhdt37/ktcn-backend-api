@@ -3,9 +3,16 @@ import uuid
 from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import resolve_media_url, settings
 from app.core.database import get_db
-from app.modules.auth.dependencies import get_current_user
+from app.core.exceptions import ForbiddenException
+from app.modules.auth.dependencies import (
+    ensure_department_in_scope,
+    get_allowed_department_ids,
+    get_current_user,
+    require_admin,
+    require_faculty_or_admin,
+)
 from app.modules.auth.schemas import UserResponse
 from app.modules.program.schemas import (
     ProgramAcademicProfileInput,
@@ -25,6 +32,14 @@ admin_router = APIRouter()
 portal_router = APIRouter()
 
 
+async def require_program_management(
+    current_user: UserResponse = Depends(require_faculty_or_admin),
+) -> UserResponse:
+    if not current_user.is_admin and not current_user.can_manage_programs:
+        raise ForbiddenException(message="Tài khoản Khoa chưa được cấp quyền quản lý chương trình đào tạo.")
+    return current_user
+
+
 def response(item):
     data = {
         field: getattr(item, field, definition.default)
@@ -32,12 +47,7 @@ def response(item):
         if field != "translations"
     }
     data["translations"] = getattr(item, "translations_map", {})
-    key = data.get("thumbnail_object_key")
-    if key and not key.startswith(("http://", "https://")):
-        protocol = "https" if settings.MINIO_SECURE else "http"
-        data["thumbnail_object_key"] = (
-            f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{key}"
-        )
+    data["thumbnail_object_key"] = resolve_media_url(data.get("thumbnail_object_key"))
     return ProgramResponse(**data)
 
 
@@ -213,14 +223,26 @@ async def list_admin(
     department_id: uuid.UUID | None = None,
     degree_level: str | None = Query(None, pattern="^(bachelor|master|doctorate)$"),
     search: str | None = None,
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    allowed_ids = (
+        await get_allowed_department_ids(db, current_user)
+        if current_user.role == "faculty_admin"
+        else None
+    )
+    if department_id is not None and allowed_ids is not None:
+        ensure_department_in_scope(department_id, allowed_ids)
+    can_manage = current_user.is_admin or (
+        current_user.role == "faculty_admin" and current_user.can_manage_programs
+    )
     items, total = await program_service.list(
         db,
         department_id=department_id,
+        allowed_department_ids=allowed_ids,
         degree_level=degree_level,
         search=search,
+        published_only=not can_manage,
         page=page,
         page_size=page_size,
     )
@@ -236,9 +258,15 @@ async def list_admin(
 @admin_router.post("", response_model=ProgramResponse, status_code=201)
 async def create(
     payload: ProgramCreate,
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
+    allowed_ids = await get_allowed_department_ids(db, current_user)
+    ensure_department_in_scope(
+        payload.department_id,
+        allowed_ids,
+        "Bạn không có quyền tạo chương trình đào tạo cho Khoa/Đơn vị khác",
+    )
     item = await program_service.save(db, payload)
     await db.commit()
     return response(item)
@@ -247,19 +275,39 @@ async def create(
 @admin_router.get("/{program_id}", response_model=ProgramResponse)
 async def get(
     program_id: uuid.UUID,
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
-    return response(await program_service.get(db, program_id))
+    allowed_ids = await get_allowed_department_ids(db, current_user)
+    item = await program_service.get(db, program_id)
+    ensure_department_in_scope(
+        item.department_id,
+        allowed_ids,
+        "Bạn không có quyền xem chương trình đào tạo của Khoa/Đơn vị khác",
+    )
+    return response(item)
 
 
 @admin_router.put("/{program_id}", response_model=ProgramResponse)
 async def update(
     program_id: uuid.UUID,
     payload: ProgramUpdate,
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
+    allowed_ids = await get_allowed_department_ids(db, current_user)
+    existing = await program_service.get(db, program_id)
+    ensure_department_in_scope(
+        existing.department_id,
+        allowed_ids,
+        "Bạn không có quyền chỉnh sửa chương trình đào tạo của Khoa/Đơn vị khác",
+    )
+    if payload.department_id is not None:
+        ensure_department_in_scope(
+            payload.department_id,
+            allowed_ids,
+            "Bạn không có quyền chuyển chương trình đào tạo sang Khoa/Đơn vị khác",
+        )
     item = await program_service.update(db, program_id, payload)
     await db.commit()
     return response(item)
@@ -268,7 +316,7 @@ async def update(
 @admin_router.delete("/{program_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete(
     program_id: uuid.UUID,
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     await program_service.delete(db, program_id)
@@ -280,10 +328,16 @@ async def delete(
 )
 async def get_academic_profile(
     program_id: uuid.UUID,
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
+    allowed_ids = await get_allowed_department_ids(db, current_user)
     item = await program_service.get(db, program_id)
+    ensure_department_in_scope(
+        item.department_id,
+        allowed_ids,
+        "Bạn không có quyền xem hồ sơ học thuật của Khoa/Đơn vị khác",
+    )
     return academic_profile_response(item)
 
 
@@ -293,9 +347,16 @@ async def get_academic_profile(
 async def replace_academic_profile(
     program_id: uuid.UUID,
     payload: ProgramAcademicProfileInput,
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(require_program_management),
     db: AsyncSession = Depends(get_db),
 ):
+    allowed_ids = await get_allowed_department_ids(db, current_user)
+    existing = await program_service.get(db, program_id)
+    ensure_department_in_scope(
+        existing.department_id,
+        allowed_ids,
+        "Bạn không có quyền cập nhật hồ sơ học thuật của Khoa/Đơn vị khác",
+    )
     await program_service.save_academic_profile(db, program_id, payload)
     await db.commit()
     item = await program_service.get(db, program_id)

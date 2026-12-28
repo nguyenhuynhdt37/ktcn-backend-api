@@ -3,27 +3,27 @@ Admin Profile Management Router.
 Prefix: /api/v1/admin/profile
 Tất cả endpoint chỉ thao tác trên tài khoản của user đang đăng nhập.
 """
-import uuid
-from typing import List, Optional
 
-from fastapi import APIRouter, Cookie, Depends, Request
-from sqlalchemy import select, desc, func
+from fastapi import APIRouter, Depends, Query, Request, Response
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.modules.auth.dependencies import get_current_user
-from app.modules.auth.schemas import (
-    UserResponse,
-    MyProfileResponse,
-    ProfileUpdateRequest,
-    ChangePasswordRequest,
-    UserSessionResponse,
-    LoginHistoryResponse,
-)
-from app.modules.auth.service import AuthService, hash_token
-from app.modules.audit.service import log_action
 from app.modules.audit.models import AuditLog
 from app.modules.audit.schemas import AuditLogResponse
+from app.modules.audit.service import log_action
+from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.schemas import (
+    ChangePasswordRequest,
+    LoginHistoryResponse,
+    MyProfileResponse,
+    ProfileUpdateRequest,
+    UserResponse,
+    UserSessionResponse,
+    _extract_department_name,
+    _normalize_user_role,
+)
+from app.modules.auth.service import AuthService
 
 router = APIRouter()
 auth_service = AuthService()
@@ -43,6 +43,9 @@ def _resolve_avatar_url(user) -> str | None:
     return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{avatar_url}"
 def _build_profile_response(user, roles: list[str]) -> MyProfileResponse:
     """Chuyển User entity thành MyProfileResponse."""
+    resolved_role = _normalize_user_role(
+        user.username, getattr(user, "role", None), user.is_admin
+    )
     return MyProfileResponse(
         id=user.id,
         username=user.username,
@@ -52,9 +55,13 @@ def _build_profile_response(user, roles: list[str]) -> MyProfileResponse:
         bio=user.bio,
         title=user.title,
         avatar_url=_resolve_avatar_url(user),
-        roles=roles,
+        role=resolved_role,
+        roles=roles or [resolved_role],
+        department_id=getattr(user, "department_id", None),
+        department_name=getattr(user, "department_name", None)
+        or _extract_department_name(getattr(user, "department", None)),
         is_active=user.is_active,
-        is_admin=user.is_admin,
+        is_admin=resolved_role in ("super_admin", "admin"),
         last_login=user.last_login,
         created_at=user.created_at,
         updated_at=user.updated_at,
@@ -94,6 +101,7 @@ async def update_my_profile(
 @router.put("/password")
 async def change_password(
     request: Request,
+    response: Response,
     payload: ChangePasswordRequest,
     current_user: UserResponse = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -106,14 +114,28 @@ async def change_password(
     )
     await log_action(db, current_user, "PASSWORD_CHANGED", "user", current_user.id, None, request)
     await db.commit()
-    return {"success": True, "message": "Đổi mật khẩu thành công"}
+
+    # Đổi mật khẩu làm mất hiệu lực mọi phiên & access token cũ (kể cả trên thiết bị khác).
+    # Cấp lại phiên mới cho thiết bị hiện tại để người dùng không bị đăng xuất.
+    from app.modules.auth.router import set_auth_cookies
+    from app.shared.client_ip import get_client_ip
+    token_data, raw_refresh_token = await auth_service.issue_session(
+        db, current_user.id, get_client_ip(request), request.headers.get("user-agent")
+    )
+    set_auth_cookies(response, token_data.access_token, raw_refresh_token, request)
+    return {
+        "success": True,
+        "message": "Đổi mật khẩu thành công",
+        "access_token": token_data.access_token,
+        "token_type": "bearer",
+    }
 
 
-@router.get("/sessions", response_model=List[UserSessionResponse])
+@router.get("/sessions", response_model=list[UserSessionResponse])
 async def get_my_sessions(
     current_user: UserResponse = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> List[UserSessionResponse]:
+) -> list[UserSessionResponse]:
     """
     Lấy danh sách phiên đăng nhập của tài khoản hiện tại.
     """
@@ -122,9 +144,9 @@ async def get_my_sessions(
 
 @router.get("/login-history", response_model=LoginHistoryResponse)
 async def get_my_login_history(
-    page: int = 1,
-    page_size: int = 20,
-    status: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    status: str | None = None,
     current_user: UserResponse = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LoginHistoryResponse:
@@ -138,7 +160,7 @@ async def get_my_login_history(
 
 @router.get("/activity")
 async def get_my_activity(
-    limit: int = 10,
+    limit: int = Query(10, ge=1, le=50),
     current_user: UserResponse = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -146,7 +168,6 @@ async def get_my_activity(
     Lấy nhật ký hoạt động gần đây của tài khoản hiện tại từ bảng audit_logs.
     Mặc định trả 10 bản ghi gần nhất.
     """
-    limit = min(limit, 50)  # Giới hạn tối đa 50
 
     stmt = (
         select(AuditLog)

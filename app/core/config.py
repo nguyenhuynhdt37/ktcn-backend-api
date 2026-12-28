@@ -1,4 +1,5 @@
 import json
+import secrets
 from typing import Annotated, Any
 
 from pydantic import BeforeValidator, model_validator
@@ -7,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 def parse_cors(v: Any) -> list[str]:
     if isinstance(v, str) and not v.startswith("["):
-        return [i.strip() for i in v.split(",")]
+        return [i.strip() for i in v.split(",") if i.strip()]
     elif isinstance(v, list | str):
         if isinstance(v, str):
             try:
@@ -27,24 +28,55 @@ class Settings(BaseSettings):
     )
 
     PROJECT_NAME: str = "University Portal Backend"
-    ENV: str = "development"
-    DEBUG: bool = True
+    ENV: str = "production"
+    DEBUG: bool = False
     API_V1_STR: str = "/api/v1"
 
     BACKEND_CORS_ORIGINS: Annotated[list[str], BeforeValidator(parse_cors)] = []
-    ALLOWED_HOSTS: Annotated[list[str], BeforeValidator(parse_cors)] = ["*"]
-    
+    ALLOWED_HOSTS: Annotated[list[str], BeforeValidator(parse_cors)] = [
+        "localhost",
+        "127.0.0.1",
+        "testserver",
+    ]
+
     # Security Configuration
     MAX_CONTENT_LENGTH: int = 10 * 1024 * 1024  # 10MB limit
     RATE_LIMIT_GLOBAL: str = "100/minute"
     RATE_LIMIT_AUTH: str = "5/minute"
+    # Trần theo IP cho trang đăng nhập (cả trường có thể chung một IP). Số lần thử
+    # mật khẩu của từng tài khoản được giới hạn riêng trong router đăng nhập.
+    RATE_LIMIT_LOGIN: str = "30/minute"
+    # Mỗi lần tải trang quản trị gọi /auth/refresh một lần, và cả trường có thể chung một IP.
+    RATE_LIMIT_REFRESH: str = "120/minute"
     RATE_LIMIT_AI: str = "10/minute"
+    RATE_LIMIT_MEDIA: str = "600/minute"
+
+    # Only these peers may set CF-Connecting-IP / X-Real-IP / X-Forwarded-For.
+    # Defaults cover loopback and private (Docker / LAN) reverse proxies.
+    TRUSTED_PROXIES: Annotated[list[str], BeforeValidator(parse_cors)] = [
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::1/128",
+        "fc00::/7",
+    ]
+    # Optional: pin the single header your edge proxy sets (e.g. "cf-connecting-ip").
+    CLIENT_IP_HEADER: str = ""
+
+    # Địa chỉ website công khai, dùng cho phần xem trước kết quả Google.
+    PUBLIC_SITE_URL: str = "https://ktcn.itup.io.vn"
+
+    # Các site frontend cần làm mới cache sau khi admin đổi nội dung, dạng JSON:
+    # [{"url": "http://frontend:3000/api/revalidate", "token": "<REVALIDATION_TOKEN>"}]
+    # Để trống nếu không dùng (frontend sẽ tự làm mới theo chu kỳ cache).
+    FRONTEND_REVALIDATE_TARGETS: str = ""
 
     # Postgres
     POSTGRES_SERVER: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = "postgres_password"
+    POSTGRES_PASSWORD: str = ""
     POSTGRES_DB: str = "university_cms"
 
     SQLALCHEMY_DATABASE_URI: str = ""
@@ -76,16 +108,43 @@ class Settings(BaseSettings):
         return self
 
     # JWT Security
-    SECRET_KEY: str = (
-        "super-secret-key-change-in-production-super-secret-key-change-in-production"
-    )
+    SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 11520
+    # Access tokens cannot be revoked individually, so keep them short-lived;
+    # the HttpOnly refresh token (rotated on use) carries the long session.
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 8
 
     # Cookie Settings
-    COOKIE_SECURE: bool = False
+    COOKIE_SECURE: bool = True
     COOKIE_SAMESITE: str = "lax"
+
+    @model_validator(mode="after")
+    def apply_environment_security_defaults(self) -> "Settings":
+        env_lower = self.ENV.lower()
+        is_dev_or_test = env_lower in ("development", "dev", "test", "testing")
+
+        if "COOKIE_SECURE" not in self.model_fields_set and is_dev_or_test:
+            self.COOKIE_SECURE = False
+
+        # Backward compatible: when ALLOWED_HOSTS is not configured explicitly
+        # keep accepting any Host header (previous behaviour) so existing
+        # deployments do not break. Set ALLOWED_HOSTS in the environment to
+        # restrict it.
+        if "ALLOWED_HOSTS" not in self.model_fields_set:
+            self.ALLOWED_HOSTS = ["*"]
+
+        if self.ACCESS_TOKEN_EXPIRE_MINUTES > 60:
+            self.ACCESS_TOKEN_EXPIRE_MINUTES = 60
+
+        if not self.SECRET_KEY:
+            if "ENV" in self.model_fields_set and env_lower == "production":
+                raise ValueError(
+                    "SECRET_KEY must be set via environment variable in production"
+                )
+            self.SECRET_KEY = secrets.token_urlsafe(48)
+
+        return self
 
     # Logging
     LOG_LEVEL: str = "INFO"
@@ -100,8 +159,8 @@ class Settings(BaseSettings):
     # MinIO / S3 Storage Config
     MINIO_ENDPOINT: str = "localhost:9000"
     MINIO_INTERNAL_ENDPOINT: str = ""
-    MINIO_ACCESS_KEY: str = "minio_admin"
-    MINIO_SECRET_KEY: str = "minio_password"
+    MINIO_ACCESS_KEY: str = ""
+    MINIO_SECRET_KEY: str = ""
     MINIO_SECURE: bool = False
     MINIO_BUCKET: str = "university-media"
 
@@ -113,11 +172,24 @@ class Settings(BaseSettings):
 
     # AI Integration
     GEMINI_API_KEY: str = ""
-    AI_PROVIDER: str = "omniroute"
     AI_BASE_URL: str = "http://localhost:8090"
-    AI_API_KEY: str = "sk-omniroute-secret-key"
+    AI_API_KEY: str = ""
     AI_DEFAULT_MODEL: str = "gemini-2.5-flash"
     AI_EMBEDDING_MODEL: str = "embedding-model"
+    # Khóa Fernet mã hóa khóa API của các kết nối AI; độc lập với SECRET_KEY.
+    # Nhiều khóa cách nhau bằng dấu phẩy: khóa đầu mã hóa, các khóa sau để giải mã.
+    AI_CREDENTIALS_KEY: str = ""
+
+    # Chatbot hỏi đáp thông tin website (Grok qua cổng LiteLLM, dự phòng Groq)
+    CHATBOT_MODEL: str = "grok-chat"
+    CHATBOT_MAX_MESSAGE_CHARS: int = 500
+    # Số câu hỏi mỗi phút của một phiên chat, và trần chung cho mọi phiên cùng một IP.
+    CHATBOT_RATE_LIMIT_PER_MIN: int = 8
+    CHATBOT_IP_RATE_LIMIT_PER_MIN: int = 60
+    CHATBOT_HISTORY_TURNS: int = 10
+    CHATBOT_SESSION_TTL_SECONDS: int = 1800
+    CHATBOT_KNOWLEDGE_TTL_SECONDS: int = 300
+    CHATBOT_MAX_OUTPUT_TOKENS: int = 500
 
     # Translation Config (NLLB-200)
     TRANSLATION_MODEL_NAME: str = "facebook/nllb-200-distilled-1.3B"
@@ -136,10 +208,32 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
+MEDIA_FILE_PATH = "/api/v1/portal/media/file/"
+
+
+def _media_base_url() -> str:
+    protocol = "https" if settings.MINIO_SECURE else "http"
+    return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/"
+
+
+def resolve_media_url(value: str | None) -> str | None:
+    """Đổi giá trị ảnh lưu trong database thành địa chỉ đầy đủ.
+
+    Database có thể lưu "files/x", hoặc "/api/v1/portal/media/file/files/x" (xem `minify_model_urls`),
+    kể cả khi phần đầu đã bị ghép lặp do lưu lại từ trang quản trị.
+    """
+    if not value:
+        return value
+    base_url = _media_base_url()
+    if MEDIA_FILE_PATH in value and value.startswith(("/", base_url)):
+        value = value.rsplit(MEDIA_FILE_PATH, 1)[1]
+    elif value.startswith(("http://", "https://", "data:")):
+        return value
+    return base_url + value.lstrip("/")
+
+
 def resolve_html_urls(html_content: Any) -> Any:
     if not html_content or not isinstance(html_content, str):
         return html_content
-    protocol = "https" if settings.MINIO_SECURE else "http"
-    base_url = f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/"
-    return html_content.replace('/api/v1/portal/media/file/', base_url)
+    return html_content.replace(MEDIA_FILE_PATH, _media_base_url())
 

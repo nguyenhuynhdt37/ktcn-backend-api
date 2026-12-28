@@ -68,6 +68,8 @@ class PortalArticleResponse(BaseModel):
     # Flat resolved fields
     title: str = ""
     slug: str = ""
+    # Slug theo từng ngôn ngữ đã có bản dịch, để website chuyển ngôn ngữ đúng bài
+    alternate_slugs: dict[str, str] = {}
     excerpt: Optional[str] = None
     content: str = ""
     seo_title: Optional[str] = None

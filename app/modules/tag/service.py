@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Optional, Tuple
 
 from loguru import logger
@@ -91,14 +91,13 @@ class TagService:
             data_stmt = data_stmt.where(Tag.is_active == is_active)
 
         if only_has_articles:
-            from app.modules.article.models import Article, ArticleStatus, ArticleTag
+            from app.modules.article.models import Article, ArticleTag
+            from app.modules.article.repositories.query_builder import public_article_conditions
             has_articles_filter = Tag.id.in_(
                 select(ArticleTag.tag_id)
                 .join(Article, Article.id == ArticleTag.article_id)
                 .where(
-                    Article.deleted_at.is_(None),
-                    Article.is_draft.is_(False),
-                    Article.status == ArticleStatus.PUBLISHED
+                    *public_article_conditions(datetime.now(UTC)),
                 )
             )
             count_stmt = count_stmt.where(has_articles_filter)
@@ -115,16 +114,15 @@ class TagService:
 
         # Tính toán article_count cho mỗi tag (chỉ đếm bài viết công khai)
         if items:
-            from app.modules.article.models import Article, ArticleStatus, ArticleTag
+            from app.modules.article.models import Article, ArticleTag
+            from app.modules.article.repositories.query_builder import public_article_conditions
             tag_ids = [t.id for t in items]
             counts_query = (
                 select(ArticleTag.tag_id, func.count(ArticleTag.article_id))
                 .join(Article, Article.id == ArticleTag.article_id)
                 .where(
                     ArticleTag.tag_id.in_(tag_ids),
-                    Article.deleted_at.is_(None),
-                    Article.is_draft.is_(False),
-                    Article.status == ArticleStatus.PUBLISHED
+                    *public_article_conditions(datetime.now(UTC)),
                 )
                 .group_by(ArticleTag.tag_id)
             )
@@ -158,15 +156,14 @@ class TagService:
             )
 
         # Tính toán article_count cho tag này
-        from app.modules.article.models import Article, ArticleStatus, ArticleTag
+        from app.modules.article.models import Article, ArticleTag
+        from app.modules.article.repositories.query_builder import public_article_conditions
         count_query = (
             select(func.count(ArticleTag.article_id))
             .join(Article, Article.id == ArticleTag.article_id)
             .where(
                 ArticleTag.tag_id == tag_id,
-                Article.deleted_at == None,
-                Article.is_draft == False,
-                Article.status == ArticleStatus.PUBLISHED
+                *public_article_conditions(datetime.now(UTC)),
             )
         )
         count_res = await db.execute(count_query)

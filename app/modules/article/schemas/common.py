@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Optional, Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 from app.modules.article.models import ArticleStatus
-from app.core.config import resolve_html_urls
+from app.core.config import resolve_html_urls, resolve_media_url
 
 def safe_getattr(obj: Any, attr: str, default: Any = None) -> Any:
     if not obj:
@@ -72,16 +72,6 @@ def build_article_resolved_before_validation(data: Any) -> Any:
                     "is_translated": True
                 }
                 is_translated[lang_code] = True
-
-    def transform_url(v: Optional[str]) -> Optional[str]:
-        if not v:
-            return v
-        if v.startswith("http://") or v.startswith("https://") or v.startswith("data:"):
-            return v
-        v_clean = v.lstrip("/")
-        from app.core.config import settings
-        protocol = "https" if settings.MINIO_SECURE else "http"
-        return f"{protocol}://{settings.MINIO_ENDPOINT}/{settings.MINIO_BUCKET}/{v_clean}"
 
     thumbnail_key = safe_getattr(data, "thumbnail_object_key", None)
     cover_key = safe_getattr(data, "cover_object_key", None)
@@ -169,6 +159,9 @@ def build_article_resolved_before_validation(data: Any) -> Any:
     db_dict = {
         "id": safe_getattr(data, "id", None),
         "category_id": safe_getattr(data, "category_id", None),
+        "department_id": safe_getattr(data, "department_id", None),
+        "program_id": safe_getattr(data, "program_id", None),
+        "article_type": safe_getattr(data, "article_type", "news"),
         "author_id": safe_getattr(data, "author_id", None),
         "status": safe_getattr(data, "status", ArticleStatus.DRAFT),
         "is_draft": safe_getattr(data, "is_draft", True),
@@ -181,13 +174,18 @@ def build_article_resolved_before_validation(data: Any) -> Any:
         "publish_at": safe_getattr(data, "publish_at", None),
         "published_at": safe_getattr(data, "published_at", None),
         "expire_at": safe_getattr(data, "expire_at", None),
-        "thumbnail_object_key": transform_url(thumbnail_key),
-        "cover_object_key": transform_url(cover_key),
+        "thumbnail_object_key": resolve_media_url(thumbnail_key),
+        "cover_object_key": resolve_media_url(cover_key),
         "category": category_data,
         "author": safe_getattr(data, "author", None),
         "tags": resolved_tags,
         "is_translated": is_translated,
         "translations": translations_dict,
+        "alternate_slugs": {
+            code: item["slug"]
+            for code, item in translations_dict.items()
+            if item["title"] and item["slug"]
+        },
         
         # Flat fields fallback cho Portal
         "title": safe_getattr(data, "title", ""),
@@ -200,7 +198,7 @@ def build_article_resolved_before_validation(data: Any) -> Any:
         "robots": safe_getattr(data, "robots", "index, follow"),
         "og_title": safe_getattr(data, "og_title", None),
         "og_description": safe_getattr(data, "og_description", None),
-        "og_image": transform_url(safe_getattr(data, "og_image", None)),
+        "og_image": resolve_media_url(safe_getattr(data, "og_image", None)),
     }
     return db_dict
 

@@ -27,14 +27,32 @@ class GalleryService:
         return gallery
 
     async def list(self, db: AsyncSession, *, department_id: Optional[uuid.UUID] = None,
+                   allowed_department_ids: Optional[set[uuid.UUID]] = None,
                    active_only: bool = False, page: int = 1, page_size: int = 20, lang: str = "vi"):
         stmt = select(DepartmentGallery).where(DepartmentGallery.deleted_at.is_(None))
+        if allowed_department_ids is not None:
+            if not allowed_department_ids:
+                return [], 0
+            stmt = stmt.where(DepartmentGallery.department_id.in_(allowed_department_ids))
         if department_id:
             stmt = stmt.where(DepartmentGallery.department_id == department_id)
         if active_only:
-            stmt = stmt.where(DepartmentGallery.is_active.is_(True))
+            stmt = stmt.join(DepartmentGallery.department).where(
+                DepartmentGallery.is_active.is_(True),
+                Department.is_active.is_(True),
+                Department.deleted_at.is_(None),
+            )
         total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
-        stmt = stmt.order_by(DepartmentGallery.sort_order, DepartmentGallery.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+        stmt = (
+            stmt.order_by(
+                DepartmentGallery.is_pinned.desc(),
+                DepartmentGallery.sort_order,
+                DepartmentGallery.created_at.desc(),
+                DepartmentGallery.id,
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
         galleries = list((await db.execute(stmt)).scalars().unique().all())
         return [self.apply_translation(g, lang) for g in galleries], total
 
@@ -47,8 +65,16 @@ class GalleryService:
     async def save(self, db: AsyncSession, data: GalleryCreate, gallery: Optional[DepartmentGallery] = None) -> DepartmentGallery:
         if "vi" not in data.translations or not data.translations["vi"].title.strip():
             raise BadRequestException("Tên album tiếng Việt là bắt buộc")
-        if not (await db.execute(select(Department.id).where(Department.id == data.department_id, Department.deleted_at.is_(None)))).scalar():
-            raise BadRequestException("Khoa/bộ môn không tồn tại")
+        if not (
+            await db.execute(
+                select(Department.id).where(
+                    Department.id == data.department_id,
+                    Department.deleted_at.is_(None),
+                    Department.is_active.is_(True),
+                )
+            )
+        ).scalar():
+            raise BadRequestException("Khoa/bộ môn không tồn tại hoặc đã ngừng hoạt động")
         media_ids = [i.media_item_id for i in data.items]
         media_map = {}
         if media_ids:
@@ -59,7 +85,7 @@ class GalleryService:
         if gallery is None:
             gallery = DepartmentGallery(translations=[], items=[])
             db.add(gallery)
-        for field in ("department_id", "cover_object_key", "sort_order", "is_active"):
+        for field in ("department_id", "cover_object_key", "sort_order", "is_active", "is_pinned"):
             setattr(gallery, field, getattr(data, field))
         await db.flush()
         languages = {l.code: l.id for l in (await db.execute(select(Language).where(Language.is_active.is_(True)))).scalars()}
@@ -87,6 +113,7 @@ class GalleryService:
             cover_object_key=data.cover_object_key if data.cover_object_key is not None else item.cover_object_key,
             sort_order=data.sort_order if data.sort_order is not None else item.sort_order,
             is_active=data.is_active if data.is_active is not None else item.is_active,
+            is_pinned=data.is_pinned if data.is_pinned is not None else item.is_pinned,
             translations=data.translations or item.translations_map,
             items=data.items if data.items is not None else [
                 {"media_item_id": i.media_item_id, "caption": i.caption, "alt_text": i.alt_text, "sort_order": i.sort_order, "is_active": i.is_active}

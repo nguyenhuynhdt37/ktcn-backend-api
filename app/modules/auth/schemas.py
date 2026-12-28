@@ -1,8 +1,48 @@
 import uuid
 from datetime import datetime
-from typing import Optional, Any
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.modules.media.schemas import MediaItemResponse
+
+UserRole = Literal["super_admin", "admin", "faculty_admin", "collaborator"]
+FacultyPermission = Literal["article", "department", "staff", "gallery"]
+
+
+def _extract_department_name(dept: Any) -> str | None:
+    if dept is None:
+        return None
+    if isinstance(dept, dict):
+        return dept.get("name")
+    name = getattr(dept, "name", None)
+    if name:
+        return name
+    translations = getattr(dept, "translations", None) or []
+    for t in translations:
+        lang = getattr(t, "language", None)
+        if lang and getattr(lang, "code", None) == "vi" and getattr(t, "name", None):
+            return t.name
+    for t in translations:
+        if getattr(t, "name", None):
+            return t.name
+    return None
+
+
+def _normalize_user_role(username: str | None, role: str | None, is_admin: bool | None) -> str:
+    if username == "superadmin" or role == "super_admin":
+        return "super_admin"
+    if role == "admin":
+        return "admin"
+    if role == "faculty_admin":
+        return "faculty_admin"
+    if is_admin:
+        return "admin"
+    if role == "collaborator":
+        return "collaborator"
+    return "collaborator"
+
+
+# Áp dụng khi đặt mật khẩu mới; đăng nhập không kiểm tra để mật khẩu cũ vẫn dùng được.
+MIN_PASSWORD_LENGTH = 10
 
 
 class UserLogin(BaseModel):
@@ -27,6 +67,7 @@ class TokenPayload(BaseModel):
     """
     sub: str | None = None
     exp: int | None = None
+    iat: int | None = None
 
 
 class UserResponse(BaseModel):
@@ -38,9 +79,31 @@ class UserResponse(BaseModel):
     email: str
     full_name: str = ""
     avatar_url: str | None = None
+    role: str = "collaborator"
     roles: list[str] = []
     is_active: bool = True
     is_admin: bool = False
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    allowed_department_ids: list[uuid.UUID] = []
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
+
+    @model_validator(mode="after")
+    def sync_role_fields(self) -> "UserResponse":
+        if "role" not in self.model_fields_set:
+            if "super_admin" in self.roles or self.username == "superadmin":
+                self.role = "super_admin"
+            elif "admin" in self.roles or self.is_admin:
+                self.role = "admin"
+            elif "faculty_admin" in self.roles:
+                self.role = "faculty_admin"
+            else:
+                self.role = "collaborator"
+        if not self.roles:
+            self.roles = [self.role]
+        return self
 
 
 
@@ -81,6 +144,10 @@ class UserListItemResponse(BaseModel):
     phone: str | None = None
     full_name: str
     avatar_url: str | None = None
+    role: str = "collaborator"
+    roles: list[str] = []
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
     is_active: bool
     is_admin: bool
     last_login: datetime | None = None
@@ -179,7 +246,7 @@ class UserCreate(BaseModel):
     """
     username: str = Field(..., min_length=3, max_length=50, description="Tên đăng nhập")
     email: str = Field(..., min_length=5, max_length=255, description="Địa chỉ email")
-    password: str = Field(..., min_length=6, max_length=100, description="Mật khẩu")
+    password: str = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100, description="Mật khẩu")
     full_name: str = Field(..., min_length=1, max_length=100, description="Họ và tên")
     phone: str | None = Field(default=None, max_length=20, description="Số điện thoại")
     bio: str | None = Field(default=None, description="Mô tả bản thân")
@@ -187,6 +254,20 @@ class UserCreate(BaseModel):
     avatar_id: uuid.UUID | None = Field(default=None, description="ID ảnh đại diện")
     is_active: bool = Field(default=True, description="Trạng thái hoạt động")
     is_admin: bool = Field(default=False, description="Quyền quản trị viên")
+    role: UserRole | None = Field(default=None, description="Vai trò người dùng")
+    department_id: uuid.UUID | None = Field(default=None, description="ID Khoa/Đơn vị trực thuộc")
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
+
+    @model_validator(mode="after")
+    def normalize_and_validate_role(self) -> "UserCreate":
+        if self.role is None:
+            self.role = "admin" if self.is_admin else "collaborator"
+        self.is_admin = self.role in ("super_admin", "admin")
+        if self.role == "faculty_admin" and self.department_id is None:
+            raise ValueError("Tài khoản cấp Khoa (faculty_admin) bắt buộc phải chọn Khoa/Đơn vị trực thuộc")
+        return self
 
 
 class UserUpdate(BaseModel):
@@ -200,7 +281,12 @@ class UserUpdate(BaseModel):
     avatar_id: uuid.UUID | None = Field(default=None, description="ID ảnh đại diện")
     is_active: bool | None = Field(default=None, description="Trạng thái hoạt động")
     is_admin: bool | None = Field(default=None, description="Quyền quản trị viên")
-    password: str | None = Field(default=None, min_length=6, max_length=100, description="Mật khẩu mới (nếu cấp lại)")
+    role: UserRole | None = Field(default=None, description="Vai trò người dùng")
+    department_id: uuid.UUID | None = Field(default=None, description="ID Khoa/Đơn vị trực thuộc")
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=100, description="Mật khẩu mới (nếu cấp lại)")
 
 
 class UserDetailResponse(BaseModel):
@@ -217,6 +303,13 @@ class UserDetailResponse(BaseModel):
     avatar_id: uuid.UUID | None
     avatar: MediaItemResponse | None
     avatar_url: Optional[str] = None
+    role: str = "collaborator"
+    roles: list[str] = []
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    can_manage_programs: bool = True
+    article_category_ids: list[uuid.UUID] | None = None
+    faculty_permissions: list[FacultyPermission] | None = None
     is_active: bool
     is_admin: bool
     created_at: datetime
@@ -241,17 +334,60 @@ class UserDetailResponse(BaseModel):
                 v = v.replace(prefix, "")
             return f"{minio_prefix}{v}"
 
+        if isinstance(data, dict):
+            result = dict(data)
+            avatar = result.get("avatar")
+            if avatar and isinstance(avatar, dict) and avatar.get("object_key"):
+                result["avatar_url"] = _clean_url(avatar["object_key"])
+            elif result.get("avatar_url"):
+                result["avatar_url"] = _clean_url(result["avatar_url"])
+            role = _normalize_user_role(
+                result.get("username"), result.get("role"), result.get("is_admin")
+            )
+            result["role"] = role
+            result["roles"] = result.get("roles") or [role]
+            result["is_admin"] = role in ("super_admin", "admin")
+            if not result.get("department_name") and result.get("department") is not None:
+                result["department_name"] = _extract_department_name(result.get("department"))
+            return result
+
         if hasattr(data, "avatar") and data.avatar:
             data.avatar_url = _clean_url(data.avatar.object_key)
         elif hasattr(data, "avatar_url") and data.avatar_url:
             data.avatar_url = _clean_url(data.avatar_url)
-        elif isinstance(data, dict):
-            avatar = data.get("avatar")
-            if avatar and isinstance(avatar, dict) and avatar.get("object_key"):
-                data["avatar_url"] = _clean_url(avatar["object_key"])
-            elif data.get("avatar_url"):
-                data["avatar_url"] = _clean_url(data["avatar_url"])
-        return data
+
+        role = _normalize_user_role(
+            getattr(data, "username", None),
+            getattr(data, "role", None),
+            getattr(data, "is_admin", False),
+        )
+        dept_name = getattr(data, "department_name", None)
+        if not dept_name and getattr(data, "__dict__", {}).get("department") is not None:
+            dept_name = _extract_department_name(getattr(data, "department", None))
+
+        return {
+            "id": data.id,
+            "username": data.username,
+            "email": data.email,
+            "phone": getattr(data, "phone", None),
+            "full_name": data.full_name,
+            "bio": getattr(data, "bio", None),
+            "title": getattr(data, "title", None),
+            "avatar_id": getattr(data, "avatar_id", None),
+            "avatar": getattr(data, "avatar", None),
+            "avatar_url": getattr(data, "avatar_url", None),
+            "role": role,
+            "roles": [role],
+            "department_id": getattr(data, "department_id", None),
+            "department_name": dept_name,
+            "can_manage_programs": getattr(data, "can_manage_programs", True),
+            "article_category_ids": getattr(data, "article_category_ids", None),
+            "faculty_permissions": getattr(data, "faculty_permissions", None),
+            "is_active": data.is_active,
+            "is_admin": role in ("super_admin", "admin"),
+            "created_at": data.created_at,
+            "updated_at": data.updated_at,
+        }
 
 
 # ─── Profile Management Schemas ──────────────────────────────────────────────
@@ -273,7 +409,7 @@ class ChangePasswordRequest(BaseModel):
     Request payload cho đổi mật khẩu.
     """
     current_password: str = Field(..., min_length=1, description="Mật khẩu hiện tại")
-    new_password: str = Field(..., min_length=6, max_length=100, description="Mật khẩu mới")
+    new_password: str = Field(..., min_length=MIN_PASSWORD_LENGTH, max_length=100, description="Mật khẩu mới")
 
 
 class MyProfileResponse(BaseModel):
@@ -289,7 +425,10 @@ class MyProfileResponse(BaseModel):
     bio: str | None = None
     title: str | None = None
     avatar_url: str | None = None
+    role: str = "collaborator"
     roles: list[str] = []
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
     is_active: bool
     is_admin: bool
     last_login: datetime | None = None
