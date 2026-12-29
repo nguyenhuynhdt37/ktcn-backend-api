@@ -213,3 +213,20 @@ async def test_full_address_of_the_school_site_counts_as_internal(ai):
         USER,
     )
     assert "missing_internal_link" not in {issue.type for issue in response.issues}
+
+
+async def test_department_analysis_reads_the_introduction(ai):
+    ai.result = "{}"
+    intro = "<p>Khoa Điện đào tạo kỹ sư.</p><h2>Lịch sử hình thành</h2><p>" + "điện " * 220 + "</p>"
+    response = await department_seo.seo_service.analyze_department_seo(
+        FakeDB(), uuid.uuid4(),
+        DepartmentSEOAnalyzeRequest(
+            name="Khoa Điện", description=intro, mission="", vision="", history="", research_overview="",
+            slug="khoa-dien", focus_keyword="Khoa Điện",
+        ),
+        USER,
+    )
+    found = {issue.type for issue in response.issues}
+    assert not found & {"empty_content", "content_too_short", "missing_h2", "keyword_not_found"}
+    assert response.google_preview.description.startswith("Khoa Điện đào tạo kỹ sư.")
+    assert "<" not in response.google_preview.description
