@@ -38,7 +38,7 @@ class DepartmentSEOService:
 
     def _preprocess_content(self, html_fields: List[str]) -> Dict[str, Any]:
         """
-        Tiền xử lý và gộp các trường HTML (mission, vision, history, research_overview)
+        Tiền xử lý và gộp các trường HTML (description, mission, vision, history, research_overview)
         để phân tích cấu trúc SEO và trích xuất text thuần.
         """
         headings = []
@@ -376,8 +376,10 @@ class DepartmentSEOService:
         focus_keyword = payload.focus_keyword
 
         # Tiền xử lý nội dung
-        rich_html_fields = [mission, vision, history, research_overview]
+        rich_html_fields = [description, mission, vision, history, research_overview]
         preprocessed = self._preprocess_content(rich_html_fields)
+        # Bài giới thiệu là HTML; mô tả dự phòng và phần xem trước Google cần chữ thuần.
+        description = self._preprocess_content([description])["clean_text"]
 
         # Chạy Rule Engine
         rules_result = self._run_rule_engine(
@@ -416,7 +418,7 @@ class DepartmentSEOService:
 - Mô tả SEO hiện tại: {seo_description or '(Chưa có)'}
 - Từ khóa chính muốn tập trung: {focus_keyword or '(Chưa nhập)'}
 
-CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ TỪ CÁC TRƯỜNG SỨ MỆNH, TẦM NHÌN, LỊCH SỬ, NGHIÊN CỨU):
+CẤU TRÚC NỘI DUNG CHI TIẾT (ĐÃ TIỀN XỬ LÝ TỪ BÀI GIỚI THIỆU, SỨ MỆNH, TẦM NHÌN, LỊCH SỬ, NGHIÊN CỨU):
 - Các Tiêu đề phụ (Headings): {json.dumps(preprocessed.get("headings", []), ensure_ascii=False)}
 - Tổng số từ: {len(preprocessed.get("clean_text", "").split())} từ.
 - Mật độ xuất hiện từ khóa chính thực tế: {rules_result.get("keyword_density"):.2f}%.""")
