@@ -2,9 +2,12 @@ import asyncio
 import json
 import uuid
 
+import anyio
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
+from loguru import logger
+from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -20,7 +23,7 @@ from app.modules.notification.schemas import (
     UnreadCountResponse,
 )
 from app.modules.notification.service import notification_service
-from app.shared.redis import get_redis
+from app.shared.redis import get_notification_redis
 
 router = APIRouter()
 
@@ -114,7 +117,7 @@ async def mark_all_notifications_read(
 @router.get("/stream")
 async def notification_stream(
     current_user: UserResponse = Depends(get_current_user),
-    redis_client: aioredis.Redis = Depends(get_redis),
+    redis_client: aioredis.Redis = Depends(get_notification_redis),
 ) -> StreamingResponse:
     async def event_generator():
         pubsub = redis_client.pubsub()
@@ -135,12 +138,15 @@ async def notification_stream(
                 else:
                     yield ": heartbeat\n\n"
                 await asyncio.sleep(0.1)
+        except RedisError as exc:
+            # Hẹn trình duyệt 30 giây sau mới nối lại, tránh dồn dập khi Redis lỗi.
+            logger.warning("Notification stream stopped: {}", exc)
+            yield "retry: 30000\n\n"
         finally:
-            try:
-                await pubsub.unsubscribe(channel)
-            except Exception:
-                pass
-            await pubsub.close()
+            # Khi tab đóng, tác vụ này đã bị hủy nên mọi await đều bị ngắt ngay.
+            # Phải che lại thì kết nối mới được trả về nhóm.
+            with anyio.CancelScope(shield=True):
+                await pubsub.close()
 
     return StreamingResponse(
         event_generator(),
