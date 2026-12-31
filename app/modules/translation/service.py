@@ -9,6 +9,7 @@ from app.modules.translation.exceptions import (
     TranslationChangedContentException,
     TranslationFailedException,
 )
+from app.modules.translation.glossary import GLOSSARY_VERSION, fix_unit_name, glossary_note
 from app.modules.translation.schemas.common import TranslationContext
 from app.modules.translation.utils import (
     get_cache_key,
@@ -207,7 +208,7 @@ class TranslationService:
         client = None
         try:
             client = aioredis.Redis(connection_pool=redis_pool)
-            key = f"{get_cache_key(text, tgt_lang)}:{scope}"
+            key = f"{get_cache_key(text, tgt_lang)}:{scope}:{GLOSSARY_VERSION}"
             if context:
                 key = f"{key}:{context.value}"
             val = await client.get(key)
@@ -229,7 +230,7 @@ class TranslationService:
         client = None
         try:
             client = aioredis.Redis(connection_pool=redis_pool)
-            key = f"{get_cache_key(text, tgt_lang)}:{scope}"
+            key = f"{get_cache_key(text, tgt_lang)}:{scope}:{GLOSSARY_VERSION}"
             if context:
                 key = f"{key}:{context.value}"
             await client.setex(key, settings.TRANSLATION_CACHE_TTL, translated)
@@ -283,6 +284,7 @@ class TranslationService:
             # Bổ sung ngữ cảnh định hướng dịch nếu có
             if context and context in CONTEXT_PROMPTS:
                 system_instruction += f"\nNgữ cảnh dịch: {CONTEXT_PROMPTS[context]}"
+            system_instruction += glossary_note(processed_text, lang)
 
             try:
                 translated = await self._translate_checked(
@@ -295,6 +297,7 @@ class TranslationService:
             except Exception as exc:
                 raise self._failed(lang, exc) from exc
 
+            translated = fix_unit_name(processed_text, translated, lang)
             await self._set_cache(processed_text, lang, translated, context, target.cache_scope)
             response[lang] = postprocess_text(translated, is_all_caps)
 
@@ -356,6 +359,7 @@ class TranslationService:
                 # Bổ sung ngữ cảnh định hướng dịch nếu có
                 if context and context in CONTEXT_PROMPTS:
                     system_instruction += f"\nNgữ cảnh dịch cho tất cả các phần tử: {CONTEXT_PROMPTS[context]}"
+                system_instruction += glossary_note("\n".join(pending_texts), lang)
 
                 block, note = wrap_data(json.dumps(pending_texts, ensure_ascii=False))
                 system_instruction += (
@@ -365,12 +369,13 @@ class TranslationService:
                 prompt = f"Dịch danh sách các văn bản sau sang {tgt_lang_name}:\n{block}"
 
                 translated_list = await self._translate_list(
-                    pending_texts, prompt, system_instruction, tgt_lang_name, context, target, actor
+                    pending_texts, prompt, system_instruction, lang, context, target, actor
                 )
 
                 # Lưu cache và map kết quả
                 for original_idx, translated in zip(pending_indices, translated_list, strict=True):
                     processed_text, is_all_caps = preprocess_info[original_idx]
+                    translated = fix_unit_name(processed_text, translated, lang)
                     await self._set_cache(processed_text, lang, translated, context, target.cache_scope)
                     results[original_idx][lang] = postprocess_text(translated, is_all_caps)
 
@@ -381,12 +386,13 @@ class TranslationService:
         texts: list[str],
         prompt: str,
         system_instruction: str,
-        tgt_lang_name: str,
+        lang: str,
         context: TranslationContext | None,
         target: AITarget,
         actor: dict[str, Any] | None,
     ) -> list[str]:
         """Dịch cả lô bằng một cuộc gọi; dịch riêng câu nào có kết quả không dùng được."""
+        tgt_lang_name = LANG_MAP.get(lang, lang)
         translated: list[str | None] = [None] * len(texts)
         try:
             answer = json.loads(await self._ask(prompt, system_instruction, target, actor))
@@ -424,7 +430,7 @@ class TranslationService:
             return [
                 done
                 or await self._translate_checked(
-                    text, f"Dịch văn bản sau sang {tgt_lang_name}:", instruction, target, actor
+                    text, f"Dịch văn bản sau sang {tgt_lang_name}:", instruction + glossary_note(text, lang), target, actor
                 )
                 for text, done in zip(texts, translated, strict=True)
             ]
@@ -469,6 +475,7 @@ class TranslationService:
             # Bổ sung ngữ cảnh định hướng dịch HTML nếu có
             if context and context in CONTEXT_PROMPTS:
                 system_instruction += f"\nNgữ cảnh dịch HTML: {CONTEXT_PROMPTS[context]}"
+            system_instruction += glossary_note(html_content, lang)
 
             try:
                 translated = await self._translate_checked(
@@ -481,6 +488,7 @@ class TranslationService:
             except Exception as exc:
                 raise self._failed(lang, exc) from exc
 
+            translated = fix_unit_name(html_content, translated, lang)
             await self._set_cache(html_content, lang, translated, context, target.cache_scope)
             response[lang] = translated
 
