@@ -230,3 +230,10 @@ async def test_department_analysis_reads_the_introduction(ai):
     assert not found & {"empty_content", "content_too_short", "missing_h2", "keyword_not_found"}
     assert response.google_preview.description.startswith("Khoa Điện đào tạo kỹ sư.")
     assert "<" not in response.google_preview.description
+
+
+async def test_text_of_neighbouring_blocks_is_not_glued_together():
+    html = "<p>Khoa Điện.</p><h3>Lịch sử</h3><ul><li>Năm 2000</li><li>Năm 2020</li></ul><p>Hết&nbsp;bài</p>"
+    result = department_seo.seo_service._preprocess_content([html])
+    assert result["clean_text"] == "Khoa Điện. Lịch sử Năm 2000 Năm 2020 Hết bài"
+    assert result["headings"] == ["H3: Lịch sử"]
