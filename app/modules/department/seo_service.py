@@ -88,7 +88,7 @@ class DepartmentSEOService:
                 if text:
                     paragraphs.append(text)
 
-            clean_text_parts.append(soup.get_text())
+            clean_text_parts.append(soup.get_text(separator=" "))
 
         clean_text = " ".join(clean_text_parts)
         # Chuẩn hóa khoảng trắng
