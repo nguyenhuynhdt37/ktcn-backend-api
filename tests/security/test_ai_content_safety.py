@@ -258,7 +258,7 @@ def translator(monkeypatch):
 
     monkeypatch.setattr(translation_module, "resolve_target", resolve_target)
     monkeypatch.setattr(service.ai_service, "generate_text", generate_text)
-    monkeypatch.setattr(translation_module, "redis_pool", None)
+    monkeypatch.setattr(translation_module.redis_shared, "redis_pool", None)
     return SimpleNamespace(service=service, calls=calls, replies=replies)
 
 

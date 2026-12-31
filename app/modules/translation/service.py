@@ -18,11 +18,11 @@ from app.modules.translation.utils import (
     should_skip_translation,
     validate_translation_input,
 )
+from app.shared import redis as redis_shared
 from app.shared.ai.errors import AICallError
 from app.shared.ai.service import AIService
 from app.shared.ai.targets import resolve_target
 from app.shared.ai.types import AITarget
-from app.shared.redis import redis_pool
 from app.shared.security.ai_output import translation_problem, unwrap_data, wrap_data
 
 # Mapping mã ngôn ngữ sang tên ngôn ngữ rõ ràng cho LLM
@@ -203,11 +203,12 @@ class TranslationService:
 
     async def _get_cache(self, text: str, tgt_lang: str, context: TranslationContext | None = None, scope: str = "") -> str | None:
         """Lấy bản dịch từ Redis cache."""
-        if not redis_pool:
+        # Đọc qua module: pool chỉ được tạo lúc ứng dụng khởi động, sau khi file này đã import
+        if not redis_shared.redis_pool:
             return None
         client = None
         try:
-            client = aioredis.Redis(connection_pool=redis_pool)
+            client = aioredis.Redis(connection_pool=redis_shared.redis_pool)
             key = f"{get_cache_key(text, tgt_lang)}:{scope}:{GLOSSARY_VERSION}"
             if context:
                 key = f"{key}:{context.value}"
@@ -225,11 +226,11 @@ class TranslationService:
 
     async def _set_cache(self, text: str, tgt_lang: str, translated: str, context: TranslationContext | None = None, scope: str = "") -> None:
         """Lưu bản dịch vào Redis cache."""
-        if not redis_pool:
+        if not redis_shared.redis_pool:
             return
         client = None
         try:
-            client = aioredis.Redis(connection_pool=redis_pool)
+            client = aioredis.Redis(connection_pool=redis_shared.redis_pool)
             key = f"{get_cache_key(text, tgt_lang)}:{scope}:{GLOSSARY_VERSION}"
             if context:
                 key = f"{key}:{context.value}"
